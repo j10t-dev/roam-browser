@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Fixed
+
+- The browser works in sessions where This device is hidden. An agent needs Browser tools switched on at its session, a person permission to message it; neither needs a role on This device any more.
+- The server itself refuses an agent a tool that is switched off. Before, only the agent's side checked.
+
 ## [0.1.0]
 
 ### Changed

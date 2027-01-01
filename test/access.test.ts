@@ -1,23 +1,39 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	type KindName,
 	type PiRoamPrincipal,
 	type SessionId,
 	sessionOf,
+	type ThingId,
+	until,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { callerKey, makeWorkspace, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import {
+	callerKey,
+	makeThing,
+	makeWorkspace,
+	OneThing,
+	SessionAccess,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ids, owner, person, ROOT_CONVERSATION, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { ids, owner, person, ROOT_CONVERSATION, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { browserScope } from "../access.ts";
-import { localServer } from "./plugin-root.ts";
+import { type BROWSER_SWITCHES, BrowserToolsKind } from "../contract.ts";
+import type { Command } from "../protocol.ts";
+import { localServer, pluginRoot } from "./plugin-root.ts";
 
-it("lets in the session's own agent and whoever may message it, and checks that on each call", async (t) => {
-	const server = await testServer(localServer, context);
+const look: Command["action"] = "tabs";
+
+/** A Pi with this plugin, its owner, and the project "Web" in it. Browser tools are off everywhere, as installed. */
+async function piWithProject(t: TestContext) {
+	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t)] }, context);
 	t.after(() => server.close(context));
 	const user = await owner(server, context);
 	const by = { kind: "person", person: user.person } as const;
@@ -27,32 +43,101 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	const project = await makeWorkspace(
 		things,
 		Project,
-		{
-			workspace: pi,
-			name: "Web",
-			input: { folder: server.home },
-			by,
-		},
+		{ workspace: pi, name: "Web", input: { folder: server.home }, by },
 		context,
 	);
-	async function createSession(workspace: WorkspaceId, shared: boolean) {
-		const made = await makeWorkspace(
-			things,
-			SessionWorkspace,
-			{
-				workspace,
-				name: "Test",
-				input: { shared },
-				by,
-			},
-			context,
-		);
-		return sessionOf(made.workspace);
-	}
-	const session = await createSession(project.workspace, true);
+	return {
+		server,
+		user,
+		things,
+		pi,
+		project: project.workspace,
+		async createSession(workspace: WorkspaceId, shared: boolean) {
+			const made = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{ workspace, name: "Test", input: { shared }, by },
+				context,
+			);
+			return sessionOf(made.workspace);
+		},
+		/** Browser tools of `workspace`'s own, with every tool on but `disabled`. */
+		switchOn: (workspace: WorkspaceId, disabled: (typeof BROWSER_SWITCHES)[number][] = []) =>
+			makeThing(things, BrowserToolsKind, { workspace, name: "Browser tools", input: { disabled }, by }, context),
+		async hide(workspace: WorkspaceId, kind: KindName) {
+			await server.host.root(
+				async (ctx) => {
+					const one = await ctx.get(OneThing, { kind });
+					const thing = (await until(one.thing, (id) => id !== "", within(kind, ctx))) as ThingId;
+					const place = withTicks(await ctx.get(Workspace, { workspace }), "hide")!;
+					await place.hideThing({ thing, shown: false }, ctx);
+				},
+				context,
+				{ principal: user },
+			);
+		},
+		scope: (
+			principal: PiRoamPrincipal,
+			session: SessionId,
+			{ conversation = ROOT_CONVERSATION, action = look } = {},
+		) => server.host.root((ctx) => browserScope(session, conversation, action, ctx), context, { principal }),
+	};
+}
+
+it("GIVEN Browser tools switched on at a project WHEN This device is hidden there THEN its session's agent still gets the browser", async (t) => {
+	const { project, createSession, switchOn, hide, scope } = await piWithProject(t);
+	await switchOn(project);
+	await hide(project, ThisDevice.name);
+	const session = await createSession(project, true);
+	assert.deepEqual(await scope({ kind: "worker", session }, session), {
+		conversation: `${session}:${ROOT_CONVERSATION}`,
+		agent: true,
+	});
+});
+
+it("GIVEN Browser tools switched on at one project WHEN an agent elsewhere asks THEN it is refused", async (t) => {
+	const { pi, project, createSession, switchOn, scope } = await piWithProject(t);
+	await switchOn(project);
+	const elsewhere = await createSession(pi, true);
+	await assert.rejects(scope({ kind: "worker", session: elsewhere }, elsewhere), /switched off here/);
+});
+
+it("GIVEN no Browser tools in effect WHEN an agent asks THEN it is refused", async (t) => {
+	const { project, createSession, hide, scope } = await piWithProject(t);
+	await hide(project, BrowserToolsKind.name);
+	const session = await createSession(project, true);
+	await assert.rejects(scope({ kind: "worker", session }, session), /switched off here/);
+});
+
+it("GIVEN one tool switched off WHEN an agent calls it THEN only that tool is refused", async (t) => {
+	const { project, createSession, switchOn, scope } = await piWithProject(t);
+	await switchOn(project, ["evaluate", "select"]);
+	const session = await createSession(project, true);
+	const worker = { kind: "worker", session } as const;
+	await assert.rejects(scope(worker, session, { action: "evaluate" }), /switched off here/);
+	// The tool "select" sends the action "switch".
+	await assert.rejects(scope(worker, session, { action: "switch" }), /switched off here/);
+	// A pane's own action, which no tool sends.
+	await assert.rejects(scope(worker, session, { action: "paste" }), /switched off here/);
+	assert.equal((await scope(worker, session, { action: "read" })).agent, true);
+});
+
+it("GIVEN This device hidden and no tools on WHEN a person who may message the session opens the pane THEN they get it", async (t) => {
+	const { server, user, project, createSession, hide, scope } = await piWithProject(t);
+	await hide(project, ThisDevice.name);
+	const session = await createSession(project, true);
+	assert.equal((await scope(user, session, { action: "state" })).agent, false);
+	const viewer = await person(server, { name: "Viewer", in: [session], role: "viewer" }, context);
+	await assert.rejects(scope(viewer, session, { action: "state" }), /permission to message/);
+});
+
+it("lets in the session's own agent and whoever may message it, and checks that on each call", async (t) => {
+	const { server, user, pi, project, createSession, switchOn, scope: scopeAt } = await piWithProject(t);
+	await switchOn(project);
+	const session = await createSession(project, true);
 	const worker = { kind: "worker", session } as const;
 	const scope = (principal: PiRoamPrincipal, at: SessionId = session, conversation = ROOT_CONVERSATION) =>
-		server.host.root((ctx) => browserScope(things, at, conversation, ctx), context, { principal });
+		scopeAt(principal, at, { conversation });
 	const expected = { conversation: `${session}:${ROOT_CONVERSATION}`, agent: false };
 	const agentAccess = { ...expected, agent: true };
 	assert.deepEqual(await scope(user), expected);
@@ -92,8 +177,8 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 		person(server, { name, in: [session], role }, context);
 	await assert.rejects(scope(await add("Viewer", "viewer")), denied);
 	const participant = await add("Participant", "participant");
-	// Driving a browser on This device takes Use there, which a participant lacks.
-	await assert.rejects(scope(participant));
+	// Messaging the session is enough: a participant has no Use on This device.
+	assert.deepEqual(await scope(participant), expected);
 	assert.deepEqual(await scope(await add("Editor", "editor")), expected);
 	// Company changes nothing for those already here, and opens no other session.
 	assert.deepEqual(await scope(user), expected);
@@ -102,7 +187,7 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	// An archived session's pane may still ask: refused.
 	await server.host.root(
 		async (ctx) => {
-			const above = withTicks(await ctx.get(Workspace, { workspace: project.workspace }), "move")!;
+			const above = withTicks(await ctx.get(Workspace, { workspace: project }), "move")!;
 			await above.archiveWorkspace({ workspace: session, archived: true }, ctx);
 		},
 		context,

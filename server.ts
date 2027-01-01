@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { allow, contribute, defineFacet, deny, invalid, isChordError } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { callerOfPrincipal, givesTo, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { browserScope } from "./access.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
@@ -41,11 +41,10 @@ export default defineFacet((host) => {
 	});
 	host.serve(
 		Browser,
-		({ session }, _principal, _admitted, self) => {
-			const things = self.get(Things, {});
+		({ session }) => {
 			return {
 				run: async ({ conversation, command }, ctx) => {
-					const scope = await browserScope(things, session, conversation, ctx);
+					const scope = await browserScope(session, conversation, command.action, ctx);
 					if (!engine) throw invalid("args", "Browser is not ready");
 					try {
 						return answer(await engine.run(scope, command));

@@ -31,13 +31,13 @@ The policy keeps pages and agents from opening the address the browser is contro
 - **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
 - **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
-- **Who may use it:** people who may message the session and use This device, and agents with Work on This device whose tools are switched on.
+- **Who may use it:** people who may message the session, and its agents where Browser tools are switched on. Neither needs a role on This device, so a place can hide that machine from its agents and still have the browser.
 
 ## Limits
 
 - **Everyone shares one browser, cookies included.** What is signed in to in one session is signed in for all of them. Sign in to nothing.
 - **Port 9222 has no password.** It listens on that machine only, but any program there can control the browser, an agent's shell included. The switches stop agents' tools, not that.
-- **It reaches what Roam's machine reaches,** the home network included.
+- **It reaches what Roam's machine reaches,** the home network and the web pages of programs on that machine included. So does every agent with Browser tools, also where This device is hidden. So does everyone who may message any session, guests included; they can also pause and resume the agents of every session.
 - **The browser doesn't tell websites that a program drives it,** because it is an ordinary one that was started by hand, so to speak. Sites may still ask for a robot check. A person has to pass it, in the pane.
 - **Many sites forbid automated use.** Google Search is one.
 - **A page that takes too much memory ends,** and its tab closes.

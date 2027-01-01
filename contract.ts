@@ -25,6 +25,13 @@ export const BROWSER_SWITCHES = [
 	"diagnostics",
 	"inspect",
 ] as const;
+export type Tool = (typeof BROWSER_SWITCHES)[number];
+
+/** The action a tool sends. The harness keeps the tool name "switch" for the switches themselves. */
+export function actionOf(tool: Tool) {
+	return tool === "select" ? "switch" : tool;
+}
+
 const browserTools = toolSwitches(BROWSER_SWITCHES, "Browser tools");
 /** The agents' tools, switched off everywhere until a place switches them on. */
 export const BrowserToolsKind = browserPlugin.thing("tools", {

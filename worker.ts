@@ -22,11 +22,10 @@ import {
 	switchedTools,
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
+import { actionOf, BROWSER_SWITCHES, Browser, BrowserToolsKind, type Tool } from "./contract.ts";
 import { browserPlugin } from "./plugin.ts";
 import { type Command, parameters, type Reply } from "./protocol.ts";
 
-type Tool = (typeof BROWSER_SWITCHES)[number];
 const descriptions: Record<Tool, string> = {
 	new: "Open a new tab, optionally at an HTTP(S) URL. It becomes active.",
 	navigate: "Load an HTTP(S) URL in the active tab.",
@@ -60,8 +59,7 @@ const output: Partial<Record<Tool, Schema>> = {
 };
 
 function browserTool(session: SessionId, name: Tool): CodeModeTool {
-	// The harness reserves 'switch' for managing tool permissions.
-	const action: Command["action"] = name === "select" ? "switch" : name;
+	const action = actionOf(name);
 	return defineTool({
 		name: agentTool(BrowserToolsKind.name, name),
 		description: descriptions[name],
