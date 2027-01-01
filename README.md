@@ -33,6 +33,7 @@ The third file makes the folder downloads pass through. It names Roam's account 
 - **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
 - **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
 - **Downloads:** a file a page downloads is saved in `downloads` in the folder the conversation works in, on the machine it works on. The pane shows its name, size and how far it is, then where it was saved or why not. Agents see the same with `tabs`, for their own conversation only. Make `downloads` a link to keep the files elsewhere, such as in a folder that isn't backed up.
+  ![The pane with a saved model and a refused program below the page](images/download-in-pane.png)
 - **What is saved:** models, pictures, PDFs, text files, and zips that hold only those, up to 200 MB each and 30 an hour. Anything that could be a program is refused. Nothing is opened, run or unpacked, a file that is there is never overwritten, and the copy on Roam's machine is removed.
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
 - **Who may use it:** people who may message the session, and its agents where Browser tools are switched on. Neither needs a role on This device, so a place can hide that machine from its agents and still have the browser.
