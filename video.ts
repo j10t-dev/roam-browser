@@ -155,11 +155,6 @@ export class Capturer {
 		this.context = context;
 	}
 
-	/** The capturer page: never a tab of anyone's. */
-	isOwn(page: Page): boolean {
-		return page === this.page;
-	}
-
 	private open(): Promise<CDPSession> {
 		this.opened ??= (async () => {
 			const page = await this.context.newPage();
@@ -185,8 +180,21 @@ export class Capturer {
 		return this.opened;
 	}
 
-	/** Starts capturing `target` as `id`: its messages go to `handler`. */
-	async start(id: string, generation: number, target: Page, handler: (payload: string) => void) {
+	private starts = Promise.resolve();
+
+	/**
+	 * Starts capturing `target` as `id`: its messages go to `handler`. One start at a time, because Chromium takes the
+	 * first tab whose title has the marker. Skipped where it is no longer `wanted` at its turn.
+	 */
+	start(id: string, generation: number, target: Page, wanted: () => boolean, handler: (payload: string) => void) {
+		const started = this.starts.then(async () => {
+			if (wanted()) await this.startNow(id, generation, target, handler);
+		});
+		this.starts = started.catch(() => {});
+		return started;
+	}
+
+	private async startNow(id: string, generation: number, target: Page, handler: (payload: string) => void) {
 		this.handlers.set(id, handler);
 		const session = await this.open();
 		// Chrome picks the tab whose title has the marker, for as long as it takes to start.
@@ -341,11 +349,15 @@ export class TabVideo {
 		const generation = ++this.generation;
 		this.starting = true;
 		try {
-			await this.capturer.start(this.id, generation, this.page, (message) => {
+			const wanted = () => generation === this.generation;
+			await this.capturer.start(this.id, generation, this.page, wanted, (message) => {
 				const bar = message.indexOf("|");
 				this.take(Number(message.slice(0, bar)), message.slice(bar + 1));
 			});
+			if (!wanted()) this.capturer.stop(this.id);
 		} catch (error) {
+			// A start given up on may still succeed: it must not run on unseen.
+			this.capturer.stop(this.id);
 			// A page that loads just then takes its title away before anything started: the pane's next poll tries again.
 			const left = String(error).includes("context was destroyed");
 			if (generation === this.generation && !left) this.fail(String(error).slice(0, 300));

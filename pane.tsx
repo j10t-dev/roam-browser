@@ -117,7 +117,8 @@ function Navigation({ state, act }: { state: BrowserState; act: Action }) {
 	);
 }
 
-const presets = { Desktop: [1280, 800], Tablet: [768, 1024], Mobile: [390, 844] };
+// No window is narrower than 500.
+const presets = { Desktop: [1280, 800], Tablet: [768, 1024], Narrow: [500, 844] };
 function Responsive({ state, act }: { state: BrowserState; act: Action }) {
 	const { width, height } = state.viewport;
 	return (

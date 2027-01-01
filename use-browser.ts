@@ -2,7 +2,7 @@ import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BrowserState, Command, Reply, Viewport } from "./protocol.ts";
 import { TabLine } from "./tab-line.ts";
-import { canVideo, isVideo, VideoSink } from "./video-sink.ts";
+import { isVideo, VideoSink } from "./video-sink.ts";
 
 export type Run = (command: Command) => Promise<Reply>;
 
@@ -48,9 +48,7 @@ export function useBrowser(run: Run) {
 			action: "state",
 			since: restart ? undefined : since,
 			pane: size,
-			dpr: window.devicePixelRatio || 1,
 			viewer,
-			video: canVideo,
 		});
 	});
 	useEffect(() => {

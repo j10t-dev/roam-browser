@@ -30,7 +30,7 @@ function listen() {
 	const listening = new AbortController();
 	const { signal } = listening;
 	let copied = "";
-	// The text goes to the person alone: Chromium's own clipboard is shared by all conversations of the project.
+	// The text goes to the person alone: Chromium's own clipboard is shared by every conversation.
 	const taken = new WeakSet<Event>();
 	const take = (event: Event) => {
 		if (taken.has(event)) return;

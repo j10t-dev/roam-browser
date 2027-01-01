@@ -1,5 +1,5 @@
 // Chrome asks some questions in a dialog over the tab: a passkey, a payment, which screen to share, whether to open an
-// app, a site's user name and password. Nobody sees one here (Chrome runs without a window, or with hidden ones), and
+// app, a site's user name and password. Nobody sees one here (the browser's window is on a screen nobody looks at), and
 // until it is answered Chrome drops every key and mouse event for the tab, without a word to who sent them. So pages
 // don't get to ask what can be known beforehand, and input that reaches no page says so.
 import { setTimeout as delay } from "node:timers/promises";
@@ -32,6 +32,7 @@ function unasked(capturer: string) {
 					return native.call(this, options);
 				},
 		);
+	replace(window, "print", () => () => console.warn("Printing is not possible here."));
 	// The plugin's own page captures the tabs for the pane.
 	if (location.origin !== capturer) replace(window.MediaDevices?.prototype, "getDisplayMedia", () => declined);
 	// An address for an app (`zoommtg:`): Chrome would ask whether to open it. Mail has its app without a question.

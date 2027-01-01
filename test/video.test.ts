@@ -10,6 +10,7 @@ test("a capture that a page load got in the way of starts again at the next poll
 			starts++;
 			throw new Error(error);
 		},
+		stop: () => {},
 	};
 	const video = new TabVideo(
 		"tab",

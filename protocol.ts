@@ -1,4 +1,4 @@
-import { bool, bytes, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { bytes, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
 /** Whose tabs a command is for, and whether an agent sent it. */
 export type Scope = { conversation: string; agent: boolean };
@@ -67,10 +67,6 @@ export const Command = union([
 		since: opt(int()),
 		pane: opt(obj(parameters.resize)),
 		viewer: opt(str({ min: 1, max: 64 })),
-		/** The pane's device pixel ratio, for a page as sharp as its screen. */
-		dpr: opt(num({ min: 0.5, max: 8 })),
-		/** The pane can show the tab's video (WebCodecs VP9). */
-		video: opt(bool()),
 	}),
 	obj({ action: oneOf("pause", "resume", "fit") }),
 	obj({ action: lit("annotate"), ...inTab, ...position, width: opt(num()), height: opt(num()) }),

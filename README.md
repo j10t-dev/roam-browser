@@ -14,9 +14,12 @@ This is a copy of [Mario Zechner's Pi Roam Browser](https://github.com/badlogic/
 sudo apt-get install --no-install-recommends chromium xvfb xauth fonts-liberation
 sudo useradd --system --home-dir /var/lib/roam-browser --shell /usr/sbin/nologin roam-browser
 sudo cp deployment/roam-browser.service /etc/systemd/system/
+sudo install -D -m 644 deployment/roam-browser-policy.json /etc/chromium/policies/managed/roam-browser.json
 sudo systemctl daemon-reload
 sudo systemctl enable --now roam-browser
 ```
+
+The policy keeps pages and agents from opening the address the browser is controlled through. Nothing else may use this browser: the plugin closes every tab it didn't open.
 
 **2. The plugin.** `pi-roam plugin install git:github.com/j10t-dev/roam-browser`
 
@@ -26,7 +29,7 @@ sudo systemctl enable --now roam-browser
 
 - **The pane:** in a session, **+ → Browser**. It also opens when an agent uses the browser.
 - **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
-- **Tabs:** each conversation has its own. They close after 30 minutes without use, and open again at the next use.
+- **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
 - **Who may use it:** people who may message the session and use This device, and agents with Work on This device whose tools are switched on.
 
@@ -37,9 +40,10 @@ sudo systemctl enable --now roam-browser
 - **It reaches what Roam's machine reaches,** the home network included.
 - **The browser doesn't tell websites that a program drives it,** because it is an ordinary one that was started by hand, so to speak. Sites may still ask for a robot check. A person has to pass it, in the pane.
 - **Many sites forbid automated use.** Google Search is one.
+- **A page that takes too much memory ends,** and its tab closes.
 - **Pages are at least 500 pixels wide,** as in any browser window. A narrower pane shows them smaller.
 - **Tab addresses stay in a file** in Roam's data folder, also those of sessions that were archived.
-- **No file uploads or downloads, and no sound.**
+- **No file uploads or downloads, no printing and no sound.**
 
 ## Agents' tools
 
@@ -56,7 +60,7 @@ return await browser("read");
 ```sh
 npm install --ignore-scripts
 npx playwright install chromium --no-shell   # for the tests, or name another with CHROMIUM_BIN
-npm run check && npm test && npm run test:page
+npm run check && npm test && npm run test:page   # one file: add its path to the command in package.json
 ```
 
 To take over changes from Mario Zechner's repository: `git fetch upstream && git merge upstream/main`. Our changes are in `shared-browser.ts`, `engine.ts` (one browser instead of one per session), `access.ts` and `server.ts`.

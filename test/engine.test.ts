@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { BrowserContext } from "playwright";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, Command, Reply, Scope } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
@@ -12,9 +13,25 @@ import { startBrowser } from "./ordinary-browser.ts";
 
 async function fixture(t: TestContext, idle?: number) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
-	const browser = await startBrowser(join(root, "profile"));
-	const connect = () => connectSharedBrowser(browser.address);
-	const engine = new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle });
+	let browser = await startBrowser(join(root, "profile"));
+	const pages: { context?: BrowserContext } = {};
+	const connect = async () => {
+		pages.context = await connectSharedBrowser(browser.address);
+		return pages.context;
+	};
+	const start = () => new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle });
+	let engine = start();
+	/** The plugin reloads: another engine takes over. */
+	const restart = async () => {
+		await engine.close();
+		engine = start();
+	};
+	/** The browser ends, and its machine starts it again. */
+	const restartBrowser = async () => {
+		await browser.end();
+		await rm(join(root, "profile", "DevToolsActivePort"), { force: true });
+		browser = await startBrowser(join(root, "profile"));
+	};
 	const slow = Promise.withResolvers<void>();
 	const server = createServer((req, res) => {
 		if (req.url === "/file") {
@@ -55,7 +72,7 @@ async function fixture(t: TestContext, idle?: number) {
 	// As a mounted pane asks: by its own name, so it gets the tab's video.
 	const state = async (since?: number) => (await human({ action: "state", since, viewer: "pane" })).state!;
 	const evaluate = async (script: string) => (await run({ action: "evaluate", script })).result;
-	return { url, run, human, evaluate, state, engine, slow: slow.promise };
+	return { url, run, human, evaluate, state, restart, restartBrowser, pages, slow: slow.promise };
 }
 
 /** A frame's video chunks: their sizes and whether each is a key frame (`packChunks`). */
@@ -303,7 +320,7 @@ test("a paste is one step for the page and its undo, and the page may take it it
 	assert.equal(await evaluate("[...document.querySelectorAll('input')].map((i) => i.value).join()"), "4,2");
 
 	await show('<iframe id=here srcdoc="<textarea></textarea>"></iframe>');
-	await evaluate("new Promise((done) => { target.onload = done; })");
+	while (!(await evaluate("!!target.contentDocument?.querySelector('textarea')"))) await delay(20);
 	await evaluate("target.contentDocument.querySelector('textarea').focus()");
 	await paste(text);
 	assert.equal(await evaluate("target.contentDocument.querySelector('textarea').value"), kept);
@@ -613,7 +630,7 @@ test("a pasted picture is a file in the page's paste event", async (t) => {
 });
 
 test("cookies outlive the connection and are everyone's, and tabs are each conversation's own", async (t) => {
-	const { url, engine, state, run, evaluate } = await fixture(t);
+	const { url, restart, state, run, evaluate } = await fixture(t);
 	await run({ action: "new", url });
 	const first = await state();
 	assert.equal(first.tabs.length, 1);
@@ -628,7 +645,7 @@ test("cookies outlive the connection and are everyone's, and tabs are each conve
 	assert.equal((await run({ action: "evaluate", script: "document.cookie" }, other)).result, "test=one");
 	await run({ action: "close", tab: first.active });
 	assert.equal(await evaluate("location.pathname"), "/two");
-	await engine.close();
+	await restart();
 	await run({ action: "navigate", url });
 	assert.equal(await evaluate("document.cookie"), "test=one");
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
@@ -712,7 +729,7 @@ test("a moving page streams as video, and once it is still a sharp key frame fol
 	assert.ok((await settled()).at(-1)!.key);
 });
 
-test("a pause blocks all project agents, interrupts pending actions and discards private diagnostics on resume", async (t) => {
+test("a pause blocks every agent, interrupts pending actions and discards private diagnostics on resume", async (t) => {
 	const { url, run, human, state, evaluate } = await fixture(t);
 	await run({ action: "navigate", url });
 	const pending = assert.rejects(run({ action: "click", selector: "#missing" }), /paused/);
@@ -737,7 +754,7 @@ test("a pause blocks all project agents, interrupts pending actions and discards
 	assert.equal(await evaluate("performance.getEntriesByType('resource').some(r=>r.name.endsWith('private'))"), false);
 });
 
-test("pane polling does not keep an idle profile alive or end a pause", async (t) => {
+test("watching the pane does not keep unused tabs open or end a pause", async (t) => {
 	const { url, state, human, run } = await fixture(t, 2000);
 	await human({ action: "navigate", url });
 	await human({ action: "pause" });
@@ -752,4 +769,58 @@ test("pane polling does not keep an idle profile alive or end a pause", async (t
 		(await state()).tabs.map((tab) => tab.url),
 		[url, "about:blank"],
 	);
+});
+
+test("GIVEN an open tab WHEN the browser ends under a watched pane THEN the tab comes back in the next browser", async (t) => {
+	const { url, run, state, restartBrowser } = await fixture(t);
+	await run({ action: "navigate", url });
+	await until(state, (s) => !!s.frame);
+	await delay(600); // kept half a second after it was last looked at
+	let ended = false;
+	// As a pane asks: for what is newer than it has, again and again.
+	const watching = (async () => {
+		while (!ended) {
+			await state(1).catch(() => {});
+			await delay(5); // as from a page: a loop of its own would keep the news that the browser ended from arriving
+		}
+	})();
+	await restartBrowser();
+	ended = true;
+	await watching;
+	const back = await until(
+		() => state().catch(() => ({ tabs: [] }) as unknown as BrowserState),
+		(s) => s.tabs[0]?.url === url,
+	);
+	assert.deepEqual(
+		back.tabs.map((tab) => tab.url),
+		[url],
+	);
+});
+
+test("GIVEN two conversations WHEN one leaves its tabs unused THEN only its tabs close", async (t) => {
+	const { url, run, state } = await fixture(t, 2500);
+	const other = { conversation: "other" };
+	await run({ action: "navigate", url });
+	await run({ action: "navigate", url }, other);
+	let used = 0;
+	while ((await state()).tabs.length) {
+		await run({ action: "tabs" }, other);
+		used++;
+		await delay(200);
+	}
+	assert.ok(used > 1);
+	const { result } = await run({ action: "tabs" }, other);
+	assert.equal((result as BrowserState).tabs.length, 1);
+});
+
+test("GIVEN a page that crashed THEN its tab closes, and the conversation can open another", async (t) => {
+	const { url, run, state, pages } = await fixture(t);
+	await run({ action: "navigate", url });
+	// As the kernel does to a page that takes too much memory.
+	const session = await pages.context!.browser()!.newBrowserCDPSession();
+	const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+	for (const { type, id } of processInfo) if (type === "renderer") process.kill(id, "SIGKILL");
+	await until(state, (s) => s.tabs.length === 0);
+	await run({ action: "navigate", url });
+	assert.equal((await state()).tabs.length, 1);
 });

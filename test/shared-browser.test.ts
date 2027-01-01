@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { connectSharedBrowser, openWindow } from "../shared-browser.ts";
-import { CAPTURE_ARGS } from "../video.ts";
+import { CAPTURE_ARGS, Capturer } from "../video.ts";
 import { startBrowser } from "./ordinary-browser.ts";
 
 async function runningBrowser(t: TestContext) {
@@ -41,7 +41,7 @@ describe("the shared browser", () => {
 		assert.deepEqual(await pages(), ["about:blank"]);
 	});
 
-	it("GIVEN two tabs WHEN one is resized THEN the other keeps its size", async (t) => {
+	it("GIVEN two tabs THEN each has a window, and so a size, of its own", async (t) => {
 		const { address } = await runningBrowser(t);
 		const context = await connectSharedBrowser(address);
 		const [first, second] = [await openWindow(context), await openWindow(context)];
@@ -50,6 +50,42 @@ describe("the shared browser", () => {
 			return (await session.send("Browser.getWindowForTarget")).windowId;
 		};
 		assert.notEqual(await windowOf(first), await windowOf(second));
+		await context.close();
+	});
+
+	it("GIVEN two tabs WHEN both start their video at once THEN never more than one carries the marker", async (t) => {
+		const { address } = await runningBrowser(t);
+		const context = await connectSharedBrowser(address);
+		const capturer = new Capturer(context);
+		const marked = async (page: Awaited<ReturnType<typeof openWindow>>, id: string) => {
+			const title = page.evaluate(() => document.title);
+			return (await title).includes(id);
+		};
+		const tabs = [
+			{ id: "first", page: await openWindow(context) },
+			{ id: "second", page: await openWindow(context) },
+		];
+		let most = 0;
+		let done = false;
+		const starts = Promise.all(
+			tabs.map(({ id, page }) =>
+				capturer.start(
+					id,
+					1,
+					page,
+					() => true,
+					() => {},
+				),
+			),
+		);
+		void starts.then(() => {
+			done = true;
+		});
+		while (!done) {
+			const now = await Promise.all(tabs.map(({ id, page }) => marked(page, id)));
+			most = Math.max(most, now.filter(Boolean).length);
+		}
+		assert.equal(most, 1);
 		await context.close();
 	});
 

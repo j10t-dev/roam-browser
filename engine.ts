@@ -16,6 +16,7 @@ const idleTimeout = 30 * 60 * 1000;
 // a pause, a new tab or Pi at work.
 const frameWaitMs = 250;
 const titleIntervalMs = 500;
+const rememberMs = 500;
 let revision = 0;
 
 /** What one mounted pane was sent of a tab's video, and its requests waiting for more, oldest first. */
@@ -129,8 +130,7 @@ class Tab {
 						returnByValue: true,
 					})
 				).result.value as [number, number, number, number, number];
-			// What the window adds around its page (its bars; a headless Chrome on a Mac has some too), from one reading of
-			// both, so a page that hasn't followed the window yet can't make it wrong.
+			// What the window adds around its page (its bars), from one reading of both, so a page that hasn't followed the window yet can't make it wrong.
 			const clamp = (n: number) => Math.min(400, Math.max(0, n));
 			let w = 0;
 			let h = 0;
@@ -261,13 +261,23 @@ class Tab {
 	}
 }
 
-type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
+/** One conversation's tabs. */
+type Group = {
+	tabs: Tab[];
+	active?: Tab;
+	opening?: Promise<void>;
+	agents: number;
+	/** Closes the tabs once nobody has used them for a while. */
+	idle?: NodeJS.Timeout;
+	/** Keeps the tabs' addresses a moment after they were last looked at. */
+	saving?: NodeJS.Timeout;
+};
 
 /** What a `BrowserEngine` is made of. */
 export type EngineOptions = {
 	connect: () => Promise<BrowserContext>;
 	tabsFile: string;
-	/** How long nobody uses the browser before its tabs close. */
+	/** How long a conversation leaves its tabs unused before they close. */
 	idleMs?: number;
 };
 
@@ -279,9 +289,9 @@ export class BrowserEngine {
 	private groups = new Map<string, Group>();
 	private context?: Promise<BrowserContext>;
 	private capturer?: Capturer;
-	private timer?: NodeJS.Timeout;
-	private closing?: Promise<void>;
-	private expired = false;
+	/** The conversations whose tabs closed unused: looking at the pane alone doesn't open them again. */
+	private readonly idled = new Set<string>();
+	private ended = false;
 	private access = new AbortController();
 	private readonly connect: () => Promise<BrowserContext>;
 	private readonly savedTabs: TabStore;
@@ -294,36 +304,41 @@ export class BrowserEngine {
 		this.idleMs = idleMs;
 	}
 
-	private touch() {
-		clearTimeout(this.timer);
-		this.timer = setTimeout(() => {
-			void this.close();
-		}, this.idleMs).unref();
+	/** Ends this engine for good: its tabs close, and the browser stays. */
+	async close() {
+		this.ended = true;
+		for (const [conversation, group] of this.groups) this.save(group, conversation);
+		this.savedTabs.flush();
+		const context = this.context;
+		this.forgetGroups();
+		this.context = undefined;
+		await (await context?.catch(() => undefined))?.close();
 	}
 
-	async close() {
-		if (this.closing) return this.closing;
-		clearTimeout(this.timer);
-		this.savedTabs.flush();
-		this.expired = true;
-		this.groups.clear();
-		const context = this.context;
-		this.context = undefined;
-		if (context) {
-			this.closing = context.then((value) => value.close());
-			try {
-				await this.closing;
-			} finally {
-				this.closing = undefined;
-			}
+	private forgetGroups() {
+		for (const { idle, saving } of this.groups.values()) {
+			clearTimeout(idle);
+			clearTimeout(saving);
 		}
+		this.groups.clear();
+	}
+
+	/** Somebody used the tabs: they stay open for another while. */
+	private touch(group: Group, conversation: string) {
+		clearTimeout(group.idle);
+		group.idle = setTimeout(() => {
+			this.save(group, conversation);
+			clearTimeout(group.saving);
+			this.groups.delete(conversation);
+			this.idled.add(conversation);
+			for (const { page } of [...group.tabs]) void page.close().catch(() => {});
+		}, this.idleMs).unref();
 	}
 
 	/** Takes `page` as a tab of `group`; its default size is set by the time the answer comes. */
 	private track(group: Group, page: Page): Promise<void> {
 		const tab = new Tab(page, () => this.access.signal.aborted, this.capturer!);
-		// A new window has whatever size Chrome gives it (a Mac's may be 500 wide): every tab starts at the default,
-		// unless a pane sized it first.
+		// A new window has whatever size Chromium gives it: every tab starts at the default, unless a pane sized it first.
 		const sized = tab.startSize().catch(() => {});
 		group.tabs.push(tab);
 		group.active = tab;
@@ -333,10 +348,13 @@ export class BrowserEngine {
 			group.tabs.splice(group.tabs.indexOf(tab), 1);
 			if (group.active === tab) group.active = group.tabs.at(-1);
 		});
+		// Nothing can be done in a page that crashed, not even a reload.
+		page.on("crash", () => void page.close().catch(() => {}));
 		return sized;
 	}
 
 	private async create(group: Group) {
+		if (this.ended) throw new Error("The browser plugin is restarting. Try again.");
 		if (!this.context) {
 			const opening: Promise<BrowserContext> = this.connect()
 				.then(async (context) => {
@@ -348,7 +366,7 @@ export class BrowserEngine {
 					context.once("close", () => {
 						if (this.context !== opening) return;
 						this.context = undefined;
-						this.groups.clear();
+						this.forgetGroups();
 					});
 					return context;
 				})
@@ -385,9 +403,19 @@ export class BrowserEngine {
 		return true;
 	}
 
-	/** Keeps the conversation's tabs as they are now. */
+	/**
+	 * Keeps the conversation's tabs as they are a moment from now. A browser that ends closes its pages one by one before
+	 * it is known to have ended: saved at once, the tabs would be gone.
+	 */
 	private remember(group: Group, conversation: string) {
-		if (this.expired || !this.context || this.groups.get(conversation) !== group) return;
+		group.saving ??= setTimeout(() => {
+			group.saving = undefined;
+			this.save(group, conversation);
+		}, rememberMs).unref();
+	}
+
+	private save(group: Group, conversation: string) {
+		if (!this.context || this.groups.get(conversation) !== group) return;
 		const tabs = group.tabs.map((tab) => ({
 			url: tab.page.url(),
 			...(tab.scroll && { scroll: tab.scroll }),
@@ -406,11 +434,10 @@ export class BrowserEngine {
 	}
 
 	/** What a pane shows, with the newest frame it has not seen. */
-	private async watch(group: Group, since?: number, viewer?: string, video?: boolean): Promise<BrowserState> {
+	private async watch(group: Group, since?: number, viewer?: string): Promise<BrowserState> {
 		const active = group.active;
 		await active?.watch();
 		for (const tab of group.tabs) tab.refreshTitle();
-		void video;
 		const frame = active && viewer ? await active.next(viewer, since) : undefined;
 		// Another tab may have become active while this one waited.
 		const current = group.active === active;
@@ -437,11 +464,9 @@ export class BrowserEngine {
 		const { action } = command;
 		if (agent && ["state", "pause", "resume", "fit"].includes(action))
 			throw new Error("This action is reserved for people");
-		if (this.closing) await this.closing;
 		const signal = agent ? this.access.signal : undefined;
 		signal?.throwIfAborted();
 		const poll = !agent && (action === "state" || action === "diagnostics");
-		if (!poll) this.touch();
 		if (action === "resume") {
 			if (this.access.signal.aborted) {
 				const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
@@ -463,21 +488,24 @@ export class BrowserEngine {
 			return {};
 		}
 		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
-		if (this.expired && poll) return command.action === "state" ? { state: await this.state(group) } : { result: [] };
-		this.expired = false;
+		if (poll && this.idled.has(conversation))
+			return command.action === "state" ? { state: await this.state(group) } : { result: [] };
+		this.idled.delete(conversation);
+		if (!poll || !this.groups.has(conversation)) this.touch(group, conversation);
 		if (agent) group.agents++;
 		try {
 			const first = !this.groups.has(conversation);
 			let restored = false;
 			if (first) {
-				this.touch();
 				this.groups.set(conversation, group);
 				group.opening = this.reopen(group, conversation)
 					.then((again) => {
 						restored = again;
 					})
 					.catch((error) => {
+						clearTimeout(group.idle);
 						this.groups.delete(conversation);
+						for (const { page } of [...group.tabs]) void page.close().catch(() => {});
 						throw error;
 					});
 			}
@@ -500,7 +528,7 @@ export class BrowserEngine {
 	private async act(group: Group, command: Command, scope: Scope, signal?: AbortSignal): Promise<Reply> {
 		if (command.action === "state") {
 			if (group.active?.fitPane && command.pane) await group.active.offer(command.viewer, command.pane);
-			const state = await this.watch(group, command.since, command.viewer, command.video);
+			const state = await this.watch(group, command.since, command.viewer);
 			this.remember(group, scope.conversation);
 			return { state };
 		}

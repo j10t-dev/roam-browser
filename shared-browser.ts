@@ -43,12 +43,16 @@ export async function openWindow(context: BrowserContext): Promise<Page> {
 	try {
 		const target = Promise.withResolvers<string>();
 		const opened = context.waitForEvent("page", {
-			predicate: async (page) => (await targetOf(page)) === (await target.promise),
+			// Another page may close while it is asked.
+			predicate: async (page) => (await targetOf(page).catch(() => undefined)) === (await target.promise),
 		});
 		opened.catch(() => {});
 		const { targetId } = await session.send("Target.createTarget", { url: "about:blank", newWindow: true });
 		target.resolve(targetId);
-		return await opened;
+		const page = await opened;
+		// Its tab bar comes a moment later, and takes its height from the page.
+		await page.waitForFunction(() => outerHeight > innerHeight, undefined, { timeout: 2000 }).catch(() => {});
+		return page;
 	} finally {
 		await session.detach().catch(() => {});
 	}

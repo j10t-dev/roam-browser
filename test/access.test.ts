@@ -99,7 +99,7 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	assert.deepEqual(await scope(user), expected);
 	assert.deepEqual(await scope(worker), agentAccess);
 	await assert.rejects(scope(participant, other), denied);
-	// An archived session's pane may still ask: refused, so no Chrome starts on the profile that is being deleted.
+	// An archived session's pane may still ask: refused.
 	await server.host.root(
 		async (ctx) => {
 			const above = withTicks(await ctx.get(Workspace, { workspace: project.workspace }), "move")!;

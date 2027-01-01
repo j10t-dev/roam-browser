@@ -585,7 +585,7 @@ it("stages, edits and removes notes, then sends one batch with the selected regi
 	);
 });
 
-it("navigates local sites, rotates a mobile viewport and inspects without clicking", async () => {
+it("navigates local sites, rotates a narrow viewport and inspects without clicking", async () => {
 	const { commands, select } = await render();
 	const address = page.screen.getByLabelText("Address");
 	await page.user.clear(address);
@@ -594,10 +594,10 @@ it("navigates local sites, rotates a mobile viewport and inspects without clicki
 		assert.ok(commands.some((c) => c.action === "navigate" && c.url === "http://localhost:4000/path")),
 	);
 	await click("Responsive mode");
-	await click("Mobile");
-	await page.screen.findByText("390 × 844");
+	await click("Narrow");
+	await page.screen.findByText("500 × 844");
 	await click("Rotate");
-	await page.screen.findByText("844 × 390");
+	await page.screen.findByText("844 × 500");
 	await click("Developer tools");
 	await page.screen.findByText("entry: console");
 	await click("Network");
@@ -605,7 +605,7 @@ it("navigates local sites, rotates a mobile viewport and inspects without clicki
 	await click("Elements");
 	select(210, 120);
 	await page.screen.findByText("<h1>Title</h1>");
-	assert.deepEqual(commands.at(-1), { action: "inspect", x: 422, y: 195 });
+	assert.deepEqual(commands.at(-1), { action: "inspect", x: 422, y: 250 });
 });
 
 it("keeps frames and diagnostics tied to their tab when switching", async () => {
