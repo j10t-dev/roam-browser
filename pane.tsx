@@ -7,7 +7,6 @@ import {
 	ComputerIcon,
 	DrawIcon,
 	RefreshIcon,
-	UploadFileIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
 import { readPicture, writeCopied } from "./clipboard.ts";
@@ -19,7 +18,7 @@ import { type Run, useBrowser } from "./use-browser.ts";
 
 type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
 type Note = { id: number; tab: string; annotation: Annotation };
-type Tool = "annotate" | "files" | "elements" | Panel;
+type Tool = "annotate" | "elements" | Panel;
 type Action = (command: Command) => Promise<Reply | undefined>;
 const copyMs = 2000;
 
@@ -153,41 +152,6 @@ function Responsive({ state, act }: { state: BrowserState; act: Action }) {
 	);
 }
 
-function Files({ act }: { act: Action }) {
-	const [direction, setDirection] = useState<"upload" | "download">("upload");
-	const [success, setSuccess] = useState(false);
-	return (
-		<form
-			className={styles.row}
-			onChange={() => setSuccess(false)}
-			onSubmit={async (e) => {
-				e.preventDefault();
-				const data = new window.FormData(e.currentTarget);
-				const [selector, path] = [String(data.get("selector")), String(data.get("path"))];
-				if (await act({ action: direction, selector, path })) setSuccess(true);
-			}}
-		>
-			<select
-				aria-label="Transfer direction"
-				value={direction}
-				onChange={(e) => setDirection(e.target.value === "download" ? "download" : "upload")}
-			>
-				<option value="upload">Upload</option>
-				<option value="download">Download</option>
-			</select>
-			<input
-				required
-				aria-label="Selector"
-				name="selector"
-				placeholder={direction === "upload" ? "File input selector" : "Download link selector"}
-			/>
-			<input required aria-label="Project path" name="path" placeholder="Project-relative path" />
-			<button type="submit">Transfer</button>
-			{success && <span>Done</span>}
-		</form>
-	);
-}
-
 function Pin({
 	note,
 	index,
@@ -221,21 +185,8 @@ function Pin({
 }
 
 export function BrowserPane({ run, send }: BrowserProps) {
-	const {
-		pane,
-		pendingSize,
-		state,
-		installation,
-		installing,
-		install,
-		act,
-		cancel,
-		error,
-		setError,
-		connectionError,
-		video,
-		videoProblem,
-	} = useBrowser(run);
+	const { pane, pendingSize, state, act, cancel, error, setError, connectionError, video, videoProblem } =
+		useBrowser(run);
 	const [tool, setTool] = useState<Tool>();
 	const [output, setOutput] = useState<{ tab: string; tool: Tool; text: string }>();
 	const active = state?.active ?? "";
@@ -360,12 +311,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			{!state ? (
 				<div className={styles.empty}>
 					<ComputerIcon size={28} />
-					<span>{connectionError || installation || "Starting browser…"}</span>
-					{installation !== undefined && (
-						<button className={styles.primary} type="button" disabled={installing} onClick={install}>
-							{installing ? "Installing…" : "Install Chromium"}
-						</button>
-					)}
+					<span>{connectionError || "Connecting to the browser…"}</span>
 				</div>
 			) : (
 				<>
@@ -399,18 +345,8 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						>
 							<CodeIcon />
 						</button>
-						<button
-							type="button"
-							title="File transfer"
-							aria-label="File transfer"
-							aria-pressed={tool === "files"}
-							onClick={() => open(tool === "files" ? undefined : "files")}
-						>
-							<UploadFileIcon size={17} />
-						</button>
 					</div>
 					{responsive && <Responsive key={size} state={state} act={act} />}
-					{tool === "files" && <Files act={act} />}
 					{state.frame && state.active ? (
 						<Screen
 							key={state.active}

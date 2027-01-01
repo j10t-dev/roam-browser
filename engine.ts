@@ -1,23 +1,16 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { readdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
-import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
-import type { BrowserContext, CDPSession, chromium, Frame, Page } from "playwright";
+import { randomUUID } from "node:crypto";
+import type { BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { keepFromAsking } from "./blocked.ts";
 import { diagnostics, pageAction } from "./browser-page.ts";
-import { ProfileIndex } from "./profiles.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
-import { launchRemote } from "./remote.ts";
+import { openWindow } from "./shared-browser.ts";
 import { TabStore } from "./tab-store.ts";
 import { Turns } from "./turns.ts";
-import { CAPTURE_ARGS, Capturer, packChunks, TabVideo } from "./video.ts";
+import { Capturer, packChunks, TabVideo } from "./video.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
 const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
-/** A session's id, which names its profile folder. */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // How long a pane's request waits for a frame before it answers without one: how late a pane without frames learns of
 // a pause, a new tab or Pi at work.
@@ -258,14 +251,6 @@ class Tab {
 		if (this.sized || !this.fitPane) void this.video.start();
 	}
 
-	/** A wheel turn in one round trip, at the point given (Playwright moves the mouse there first: two). */
-	async wheel(x: number, y: number, deltaX: number, deltaY: number) {
-		this.input ??= this.page.context().newCDPSession(this.page);
-		const session = await this.input;
-		// Not waited for: Chrome answers once the page scrolled, a round trip that would hold up the next turn.
-		void session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY }).catch(() => {});
-	}
-
 	stop() {
 		clearTimeout(this.timer);
 		this.watching = false;
@@ -278,25 +263,34 @@ class Tab {
 
 type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
 
-// A persistent Chromium profile can only be opened once. Conversations have
-// independent tab groups, but share authentication and the pause: people and agents use
-// the pages side by side until someone pauses the agents.
-class Project {
+/** What a `BrowserEngine` is made of. */
+export type EngineOptions = {
+	connect: () => Promise<BrowserContext>;
+	tabsFile: string;
+	/** How long nobody uses the browser before its tabs close. */
+	idleMs?: number;
+};
+
+/**
+ * The tabs of every conversation, in the one browser they share. Conversations have tab groups of their own, but the same
+ * cookies and the same pause: people and agents use the pages side by side until someone pauses the agents.
+ */
+export class BrowserEngine {
 	private groups = new Map<string, Group>();
 	private context?: Promise<BrowserContext>;
 	private capturer?: Capturer;
-	private blank?: Page;
 	private timer?: NodeJS.Timeout;
 	private closing?: Promise<void>;
 	private expired = false;
 	private access = new AbortController();
-	launch: () => Promise<BrowserContext>;
-	private idleMs: number;
+	private readonly connect: () => Promise<BrowserContext>;
+	private readonly savedTabs: TabStore;
+	private readonly idleMs: number;
 
-	private store?: { tabs: TabStore; key: string };
-	constructor(launch: () => Promise<BrowserContext>, idleMs: number, store?: { tabs: TabStore; key: string }) {
-		this.store = store;
-		this.launch = launch;
+	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
+	constructor({ connect, tabsFile, idleMs = idleTimeout }: EngineOptions) {
+		this.connect = connect;
+		this.savedTabs = new TabStore(tabsFile);
 		this.idleMs = idleMs;
 	}
 
@@ -310,8 +304,8 @@ class Project {
 	async close() {
 		if (this.closing) return this.closing;
 		clearTimeout(this.timer);
+		this.savedTabs.flush();
 		this.expired = true;
-		this.blank = undefined;
 		this.groups.clear();
 		const context = this.context;
 		this.context = undefined;
@@ -344,18 +338,16 @@ class Project {
 
 	private async create(group: Group) {
 		if (!this.context) {
-			const opening: Promise<BrowserContext> = this.launch()
+			const opening: Promise<BrowserContext> = this.connect()
 				.then(async (context) => {
 					await keepFromAsking(context);
 					context.setDefaultTimeout(10_000);
 					context.setDefaultNavigationTimeout(30_000);
-					this.blank = context.pages()[0];
 					this.capturer = new Capturer(context);
-					// A browser that ended (Chrome on a machine whose connection dropped) is started again at the next use.
+					// A browser that ended is connected to again at the next use.
 					context.once("close", () => {
 						if (this.context !== opening) return;
 						this.context = undefined;
-						this.blank = undefined;
 						this.groups.clear();
 					});
 					return context;
@@ -366,16 +358,13 @@ class Project {
 				});
 			this.context = opening;
 		}
-		const context = await this.context;
-		const blank = this.blank;
-		this.blank = undefined;
-		await this.track(group, blank ?? (await context.newPage()));
+		await this.track(group, await openWindow(await this.context));
 	}
 
 	/** Opens the conversation's tabs as they were kept, or one blank one; tells whether there were any. */
 	private async reopen(group: Group, conversation: string): Promise<boolean> {
 		await this.create(group);
-		const saved = this.store?.tabs.get(this.store.key, conversation)?.tabs.slice(0, 20) ?? [];
+		const saved = this.savedTabs.get(conversation)?.tabs.slice(0, 20) ?? [];
 		if (!saved.some(({ url }) => /^https?:/.test(url))) return false;
 		for (let i = 1; i < saved.length; i++) await this.create(group);
 		const tabs = group.tabs.slice(-saved.length);
@@ -391,20 +380,20 @@ class Project {
 						.catch(() => {});
 			}),
 		);
-		const active = this.store?.tabs.get(this.store.key, conversation)?.active ?? 0;
+		const active = this.savedTabs.get(conversation)?.active ?? 0;
 		group.active = tabs[active] ?? group.tabs.at(-1);
 		return true;
 	}
 
 	/** Keeps the conversation's tabs as they are now. */
 	private remember(group: Group, conversation: string) {
-		if (!this.store || this.expired || !this.context || this.groups.get(conversation) !== group) return;
+		if (this.expired || !this.context || this.groups.get(conversation) !== group) return;
 		const tabs = group.tabs.map((tab) => ({
 			url: tab.page.url(),
 			...(tab.scroll && { scroll: tab.scroll }),
 		}));
 		const active = group.active ? group.tabs.indexOf(group.active) : 0;
-		this.store.tabs.set(this.store.key, conversation, { tabs, active: Math.max(0, active) });
+		this.savedTabs.set(conversation, { tabs, active: Math.max(0, active) });
 	}
 
 	private async state(group: Group): Promise<BrowserState> {
@@ -446,7 +435,7 @@ class Project {
 	async run(scope: Scope, command: Command): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
-		if (agent && ["state", "pause", "resume", "install", "fit"].includes(action))
+		if (agent && ["state", "pause", "resume", "fit"].includes(action))
 			throw new Error("This action is reserved for people");
 		if (this.closing) await this.closing;
 		const signal = agent ? this.access.signal : undefined;
@@ -553,100 +542,5 @@ class Project {
 			if (seen !== undefined && String(error).includes("context was destroyed")) throw new Error(changed);
 			throw error;
 		}
-	}
-}
-
-export class BrowserEngine {
-	private projects = new Map<string, Project>();
-	private root: string;
-	private chromium: typeof chromium;
-	private idleMs: number;
-	private tabs: TabStore;
-	private index: ProfileIndex;
-	private scales = new Map<string, number>();
-	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout) {
-		this.root = root;
-		this.tabs = new TabStore(join(root, "tabs.json"));
-		this.index = new ProfileIndex(join(root, "machines.json"));
-		this.chromium = browser;
-		this.idleMs = idleMs;
-	}
-	/** Runs `command`; with `remote`, in Chrome on that machine (`reach` reaches it now). */
-	async run(
-		scope: Scope,
-		command: Command,
-		remote?: { machine: string; reach: () => Promise<MachineHost> },
-	): Promise<Reply> {
-		const key = remote ? `${scope.project}@${remote.machine}` : scope.project;
-		const scale = (key: string) => this.scales.get(key) ?? 1;
-		// The device pixel ratio of the panes, for Chrome when it starts.
-		if (command.action === "state" && command.dpr)
-			this.scales.set(key, Math.min(2, Math.max(1, Math.round(command.dpr * 2) / 2)));
-		// A session's profile is named by its id (a UUID); one named by its hash (earlier) is renamed.
-		const name = scope.project;
-		const legacy = createHash("sha256").update(scope.project).digest("hex");
-		if (remote) this.index.add(scope.project, remote.machine);
-		const launch = remote
-			? () => launchRemote(this.chromium, remote.reach, name, scale(key), legacy)
-			: async () => {
-					if (existsSync(join(this.root, legacy)) && !existsSync(join(this.root, name)))
-						await rename(join(this.root, legacy), join(this.root, name)).catch(() => {});
-					return this.chromium.launchPersistentContext(join(this.root, name), {
-						channel: "chromium",
-						chromiumSandbox: true,
-						// No emulated viewport: a tab's window is its size (`Tab.resize`), so its capture is what the page shows.
-						viewport: null,
-						headless: true,
-						args: [
-							...CAPTURE_ARGS,
-							`--window-size=${viewport.width},${viewport.height}`,
-							...(scale(key) !== 1 ? [`--force-device-scale-factor=${scale(key)}`] : []),
-						],
-					});
-				};
-		let project = this.projects.get(key);
-		if (!project) {
-			project = new Project(launch, this.idleMs, { tabs: this.tabs, key });
-			this.projects.set(key, project);
-		}
-		// The newest caller's way to the machine: an older one's may be gone.
-		project.launch = launch;
-		return project.run(scope, command);
-	}
-	/**
-	 * Session `session` was archived or removed: its browsers stop, and its profiles go, here and (through
-	 * `removeRemote`, which removes the named folders in `~/.pi-roam-browser` on a machine) on every machine that held
-	 * one. A machine that can't be reached now keeps its turn for the next catch-up. Safe to repeat.
-	 */
-	async forget(session: string, removeRemote: (machine: string, names: string[]) => Promise<void>) {
-		for (const [key, project] of [...this.projects]) {
-			if (key !== session && !key.startsWith(`${session}@`)) continue;
-			this.projects.delete(key);
-			await project.close().catch(() => {});
-		}
-		const legacy = createHash("sha256").update(session).digest("hex");
-		for (const name of [session, legacy]) await rm(join(this.root, name), { recursive: true, force: true });
-		this.tabs.dropSession(session);
-		for (const machine of this.index.machines(session)) {
-			try {
-				await removeRemote(machine, [session, legacy]);
-				this.index.drop(session, machine);
-			} catch {
-				// Kept: the next catch-up tries that machine again.
-			}
-		}
-	}
-
-	/** The sessions this engine may hold anything of: profiles here, on other machines, and kept tabs. */
-	async sessions(): Promise<string[]> {
-		const named = (await readdir(this.root).catch(() => [] as string[])).filter((name) => UUID.test(name));
-		const kept = this.tabs.keys().map((key) => key.split("@")[0]!);
-		return [...new Set([...named, ...this.index.sessions(), ...kept])];
-	}
-
-	async close() {
-		this.tabs.flush();
-		await Promise.all([...this.projects.values()].map((project) => project.close()));
-		this.projects.clear();
 	}
 }

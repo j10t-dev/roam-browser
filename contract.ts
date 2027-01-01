@@ -24,14 +24,13 @@ export const BROWSER_SWITCHES = [
 	"evaluate",
 	"diagnostics",
 	"inspect",
-	"upload",
-	"download",
 ] as const;
-export const BrowserToolsKind = browserPlugin.thing("tools", toolSwitches(BROWSER_SWITCHES, "Browser tools"));
-
-/** The switches off as an earlier version kept them (version 2 had a `profile` tool, which is gone). */
-export const keptSwitches = (old: unknown): string[] =>
-	Array.isArray(old) ? old.filter((name) => name !== "profile") : [];
+const browserTools = toolSwitches(BROWSER_SWITCHES, "Browser tools");
+/** The agents' tools, switched off everywhere until a place switches them on. */
+export const BrowserToolsKind = browserPlugin.thing("tools", {
+	...browserTools,
+	seed: { ...browserTools.seed, input: { disabled: [...BROWSER_SWITCHES] } },
+});
 
 export const Browser = browserPlugin.remote("browser", {
 	version: 1,

@@ -1,26 +1,7 @@
-import {
-	bool,
-	bytes,
-	int,
-	lit,
-	num,
-	obj,
-	oneOf,
-	opt,
-	type Static,
-	str,
-	type ThingId,
-	union,
-} from "@earendil-works/pi-roam/v1";
+import { bool, bytes, int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
-export type Scope = { project: string; conversation: string; folder: string; agent: boolean };
-/** A caller's scope, and what it may do beyond using the pages. */
-export type Access = Scope & {
-	/** Moves files between pages and the folder. */ files: boolean;
-	install: boolean;
-	/** The machine Chrome runs on when it isn't This device. */
-	machine?: ThingId;
-};
+/** Whose tabs a command is for, and whether an agent sent it. */
+export type Scope = { conversation: string; agent: boolean };
 export type Point = { x: number; y: number };
 export type Viewport = { width: number; height: number };
 export type Region = Point & Viewport;
@@ -44,7 +25,6 @@ export type Panel = Static<typeof panel>;
 
 const url = str({ min: 1, max: 65536 });
 const tab = { tab: str({ min: 1, max: 128 }) };
-const file = { selector, path: str({ max: 4096 }) };
 const size = int({ min: 100, max: 4096 });
 // A page's link to its server carries at most 1 MiB at once and closes above it. A character takes up to 3 bytes.
 export const pasteLimit = 300_000;
@@ -73,8 +53,6 @@ export const parameters = {
 	evaluate: { script: str({ max: 1_000_000 }) },
 	diagnostics: { panel },
 	inspect: position,
-	upload: file,
-	download: file,
 } as const;
 
 /** The tab a person sees, which may no longer be the active one once their command arrives. */
@@ -94,7 +72,7 @@ export const Command = union([
 		/** The pane can show the tab's video (WebCodecs VP9). */
 		video: opt(bool()),
 	}),
-	obj({ action: oneOf("install", "pause", "resume", "fit") }),
+	obj({ action: oneOf("pause", "resume", "fit") }),
 	obj({ action: lit("annotate"), ...inTab, ...position, width: opt(num()), height: opt(num()) }),
 	obj({ action: oneOf("back", "forward", "reload"), ...inTab }),
 	obj({ action: oneOf("tabs", "screenshot", "read") }),
@@ -113,8 +91,6 @@ export const Command = union([
 	obj({ action: lit("evaluate"), ...parameters.evaluate }),
 	obj({ action: lit("diagnostics"), ...parameters.diagnostics }),
 	obj({ action: lit("inspect"), ...inTab, ...parameters.inspect }),
-	obj({ action: lit("upload"), ...parameters.upload }),
-	obj({ action: lit("download"), ...parameters.download }),
 ]);
 export type Command = Static<typeof Command>;
 export type BrowserState = {
@@ -138,5 +114,4 @@ export type Reply = {
 	screenshot?: string;
 	/** What the page copied or cut at the person's own key press. */
 	copied?: string;
-	installation?: string;
 };

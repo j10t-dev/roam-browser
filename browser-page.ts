@@ -1,7 +1,3 @@
-import { createWriteStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Frame, Locator, Page, Request } from "playwright";
 import { arriving, blocked, isBlocked, mouseAt, reopen } from "./blocked.ts";
@@ -44,18 +40,6 @@ export function diagnostics(page: Page, paused: () => boolean) {
 			for (const entries of Object.values(privatePanels)) entries.length = 0;
 		},
 	};
-}
-
-async function projectFile(folder: string, path: string, download: boolean) {
-	const root = await realpath(folder);
-	const target = resolve(folder, path);
-	// Downloads are created exclusively, so canonicalize their existing parent.
-	const file = download ? join(await realpath(dirname(target)), basename(target)) : await realpath(target);
-	const local = relative(root, file);
-	if (!local || isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`))
-		throw new Error("File must be inside the project folder");
-	if (!download && !(await stat(file)).isFile()) throw new Error("Upload a regular file");
-	return file;
 }
 
 function capture(page: Page, signal?: AbortSignal) {
@@ -160,17 +144,14 @@ export async function pageAction(
 	tab: {
 		page: Page;
 		turns: Turns;
-		remote?: boolean;
-		wheel?: (x: number, y: number, dx: number, dy: number) => Promise<void>;
 		size?: () => { width: number; height: number };
 	},
 	command: Command,
-	{ folder, agent }: Scope,
+	{ agent }: Scope,
 	check: (frames: Frame[]) => void,
 	signal?: AbortSignal,
 ): Promise<Reply> {
 	const { page, turns } = tab;
-	const remote = tab.remote && tab.wheel ? { wheel: tab.wheel.bind(tab) } : undefined;
 	function input<T>(act: () => Promise<T>) {
 		return turns.take(() => {
 			signal?.throwIfAborted();
@@ -299,8 +280,6 @@ export async function pageAction(
 		}
 		case "scroll":
 			await input(async () => {
-				if (remote && command.x !== undefined && command.y !== undefined)
-					return remote.wheel(command.x, command.y, command.dx, command.dy);
 				if (command.x !== undefined && command.y !== undefined) await page.mouse.move(command.x, command.y);
 				signal?.throwIfAborted();
 				await page.mouse.wheel(command.dx, command.dy);
@@ -338,19 +317,6 @@ export async function pageAction(
 					screenshot: await capture(page, signal),
 				},
 			};
-		}
-		case "upload": {
-			const path = await projectFile(folder, command.path, false);
-			await page.locator(command.selector).setInputFiles(path, { signal });
-			break;
-		}
-		case "download": {
-			const path = await projectFile(folder, command.path, true);
-			const [download] = await Promise.all([page.waitForEvent("download", { signal }), click(command.selector)]);
-			const source = await download.createReadStream();
-			signal?.throwIfAborted();
-			await pipeline(source, createWriteStream(path, { flags: "wx" }), { signal });
-			break;
 		}
 		default:
 			throw new Error(`Unknown page action: ${command.action}`);

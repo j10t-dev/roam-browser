@@ -13,8 +13,6 @@ export function useBrowser(run: Run) {
 	const pane = useRef<HTMLDivElement>(null);
 	const [viewer] = useState(() => uuidv7());
 	const [state, setState] = useState<BrowserState>();
-	const [installation, setInstallation] = useState<string>();
-	const [installing, setInstalling] = useState(false);
 	const [error, setError] = useState("");
 	const [connectionError, setConnectionError] = useState("");
 	// Piggyback the latest measurement on the next poll. Layout isn't a user action:
@@ -68,7 +66,6 @@ export function useBrowser(run: Run) {
 					const reply = await poll(previous?.revision);
 					if (closed) return;
 					setConnectionError("");
-					setInstallation(reply.installation);
 					let next = reply.state;
 					if (next?.active && next.active !== previous?.active) video.clear();
 					// The picture on screen is the newest one that came: its revision is what the person saw.
@@ -103,18 +100,6 @@ export function useBrowser(run: Run) {
 		};
 	}, [video]);
 
-	async function install() {
-		setInstalling(true);
-		setError("");
-		try {
-			await run({ action: "install" });
-		} catch (reason) {
-			setError(String(reason));
-		} finally {
-			setInstalling(false);
-		}
-	}
-
 	const lines = useRef(new Map<string, TabLine>());
 	const failed = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
 	/**
@@ -139,9 +124,6 @@ export function useBrowser(run: Run) {
 		pane,
 		pendingSize,
 		state,
-		installation,
-		installing,
-		install,
 		act,
 		cancel,
 		error,

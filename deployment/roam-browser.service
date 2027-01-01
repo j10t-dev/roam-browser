@@ -1,0 +1,30 @@
+[Unit]
+Description=Shared browser for Roam (signed in to nothing)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=roam-browser
+Environment=LANG=en_GB.UTF-8
+# A window on a virtual screen. Roam's browser plugin (j10t.browser) connects to port 9222, which has no password and so
+# listens on this machine only.
+ExecStart=/usr/bin/xvfb-run --server-num=97 --server-args="-screen 0 1920x1200x24 -nolisten tcp" /usr/bin/chromium \
+	--user-data-dir=/var/lib/roam-browser/profile \
+	--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
+	--window-size=1280,900 --lang=en-GB \
+	--no-first-run --no-default-browser-check --disable-sync --password-store=basic --mute-audio \
+	--hide-crash-restore-bubble --disable-prompt-on-repost \
+	--auto-accept-this-tab-capture --auto-select-tab-capture-source-by-title=__pi_capture__ \
+	--disable-background-timer-throttling --disable-backgrounding-occluded-windows \
+	--disable-renderer-backgrounding --disable-ipc-flooding-protection \
+	about:blank
+StateDirectory=roam-browser
+StateDirectoryMode=0700
+Restart=always
+RestartSec=3
+MemoryMax=2G
+MemorySwapMax=0
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

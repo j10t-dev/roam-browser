@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
 import { BrowserEngine } from "../engine.ts";
 import type { Command } from "../protocol.ts";
+import { connectSharedBrowser } from "../shared-browser.ts";
+import { startBrowser } from "./ordinary-browser.ts";
 
 const passkey = (more = "") =>
 	`navigator.credentials.get({ ${more} publicKey: { challenge: new Uint8Array(32), timeout: 600000 } })`;
@@ -28,7 +29,7 @@ const pages: Record<string, string> = {
 		`<a id="link" href="zoommtg:x">App</a>`,
 		`setTimeout(() => document.querySelector("#link").click(), 50)`,
 	),
-	// Two that still ask: an app in a frame's address, and a site's user name and password.
+	// One that still asks: an app in a frame's address.
 	"/frame": page(`<iframe src="slack:x"></iframe>`),
 	"/deaf": page(
 		"",
@@ -45,7 +46,9 @@ const pages: Record<string, string> = {
 
 async function fixture(t: TestContext) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
-	const engine = new BrowserEngine(join(root, "profiles"), chromium);
+	const browser = await startBrowser(join(root, "profile"));
+	const connect = () => connectSharedBrowser(browser.address);
+	const engine = new BrowserEngine({ connect, tabsFile: join(root, "tabs.json") });
 	let port = 0;
 	const server = createServer((request, response) => {
 		request.resume();
@@ -58,12 +61,12 @@ async function fixture(t: TestContext) {
 	port = (server.address() as { port: number }).port;
 	t.after(async () => {
 		await engine.close();
+		await browser.end();
 		server.closeAllConnections();
 		server.close();
-		await rm(root, { recursive: true, force: true });
+		await rm(root, { recursive: true, force: true, maxRetries: 10 });
 	});
-	const scope = { folder: root, conversation: "main", project: "project" };
-	const run = (command: Command, agent = true) => engine.run({ ...scope, agent }, command);
+	const run = (command: Command, agent = true) => engine.run({ conversation: "main", agent }, command);
 	const evaluate = async (script: string) => (await run({ action: "evaluate", script })).result;
 	const press = async (agent = true) => {
 		await evaluate("got.length = 0");
@@ -122,6 +125,11 @@ test("where Chrome still lets no input in, every tool says so, a paste adds noth
 	const refused = /lets no input into this tab/;
 	await run({ action: "navigate", url: `${url}/frame` });
 	await delay(700);
+	const arrived = await press().then(
+		() => true,
+		() => false,
+	);
+	if (arrived) return t.skip("Chromium on this machine asks nothing about app links");
 	await run({ action: "fill", selector: "#field", text: "first" });
 	for (const agent of [true, false]) {
 		await assert.rejects(run({ action: "mouse", event: "click", x: 50, y: 20 }, agent), refused);

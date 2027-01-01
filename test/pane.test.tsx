@@ -621,33 +621,3 @@ it("keeps frames and diagnostics tied to their tab when switching", async () => 
 	assert.equal(page.screen.queryByText("entry: console"), null);
 	assert.equal(page.screen.queryByLabelText("Browser page"), null);
 });
-
-it("uses the project path and selector for upload and download", async () => {
-	const { commands } = await render();
-	await click("File transfer");
-	await page.user.type(page.screen.getByLabelText("Project path"), "files/a.txt");
-	await page.user.type(page.screen.getByLabelText("Selector"), "#file");
-	await click("Transfer");
-	await page.screen.findByText("Done");
-	assert.deepEqual(commands.at(-1), { action: "upload", selector: "#file", path: "files/a.txt" });
-	await page.user.selectOptions(page.screen.getByLabelText("Transfer direction"), "download");
-	await click("Transfer");
-	await page.screen.findByText("Done");
-	assert.deepEqual(commands.at(-1), { action: "download", selector: "#file", path: "files/a.txt" });
-});
-
-it("offers a one-click install then opens the first tab", async () => {
-	let installed = false;
-	page.render(
-		<BrowserPane
-			run={async (command) => {
-				if (command.action === "install") installed = true;
-				return installed ? { state: initial } : { installation: "Chromium required" };
-			}}
-			send={async () => {}}
-		/>,
-	);
-	await page.screen.findByText("Chromium required");
-	await click("Install Chromium");
-	await page.screen.findByLabelText("Browser page");
-});

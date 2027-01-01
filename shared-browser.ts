@@ -1,0 +1,64 @@
+// The browser everyone shares: an ordinary Chromium with a window, which Roam's own machine starts and keeps running
+// (deployment/). This plugin only connects to it. It never starts, configures or ends it.
+
+import { type BrowserContext, chromium, type Page } from "playwright";
+
+/** Where the shared browser listens, on Roam's own machine only. */
+export const SHARED_BROWSER_ADDRESS = "http://127.0.0.1:9222";
+
+/**
+ * Connects to the browser at `address`. Pages an earlier connection left behind are closed. One blank page stays open
+ * throughout, because Chromium ends with its last window. Closing the context closes every other page and disconnects.
+ */
+export async function connectSharedBrowser(address: string): Promise<BrowserContext> {
+	const browser = await chromium.connectOverCDP(address, { timeout: 10_000 }).catch((cause: unknown) => {
+		throw new Error(`The shared browser doesn't answer at ${address}. It has to run on Roam's own machine.`, {
+			cause,
+		});
+	});
+	const context = browser.contexts()[0];
+	if (!context) throw new Error(`The browser at ${address} has no window to open tabs beside.`);
+	const blank = context.pages().find((page) => page.url() === "about:blank") ?? (await openWindow(context));
+	const closeOtherPages = () =>
+		Promise.all(
+			context
+				.pages()
+				.filter((page) => page !== blank)
+				.map((page) => page.close().catch(() => {})),
+		);
+	await closeOtherPages();
+	// Playwright would end the whole browser here.
+	context.close = async () => {
+		await closeOtherPages();
+		await browser.close();
+	};
+	return context;
+}
+
+/** Opens a blank page in a window of its own, so that its size is no other page's. */
+export async function openWindow(context: BrowserContext): Promise<Page> {
+	const browser = context.browser();
+	if (!browser) throw new Error("The shared browser is disconnected.");
+	const session = await browser.newBrowserCDPSession();
+	try {
+		const target = Promise.withResolvers<string>();
+		const opened = context.waitForEvent("page", {
+			predicate: async (page) => (await targetOf(page)) === (await target.promise),
+		});
+		opened.catch(() => {});
+		const { targetId } = await session.send("Target.createTarget", { url: "about:blank", newWindow: true });
+		target.resolve(targetId);
+		return await opened;
+	} finally {
+		await session.detach().catch(() => {});
+	}
+}
+
+async function targetOf(page: Page): Promise<string> {
+	const session = await page.context().newCDPSession(page);
+	try {
+		return (await session.send("Target.getTargetInfo")).targetInfo.targetId;
+	} finally {
+		await session.detach().catch(() => {});
+	}
+}

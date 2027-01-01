@@ -4,46 +4,44 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
+	type ThingId,
 	until,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
-import { Machine, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerKey,
 	callerOfPrincipal,
+	OneThing,
 	SessionAccess,
 	type Things,
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
-import { checkMachine } from "@earendil-works/pi-roam/v1/server/environments";
+import { checkMachine, machineAnswer } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
-import type { Access } from "./protocol.ts";
+import type { Scope } from "./protocol.ts";
 
 function denied() {
-	return forbidden("Browser requires permission to message this session and a working folder on This device.", {
-		message: messages.message("denied"),
-	});
+	return forbidden("Browser requires permission to message this session.", { message: messages.message("denied") });
 }
 
 /**
- * Resolve every command from the live session, never from browser or tool arguments. Whoever may message the session's
- * agent may use its browser: the agent does there what they ask, so keeping them from the pane would protect nothing.
+ * Resolves every command from the live session, never from browser or tool arguments. The browser runs on This device,
+ * whichever machine the session works on: an agent needs Work there, a person Use, and both must belong to the session.
  */
 export async function browserScope(
 	things: Reference<typeof Things>,
 	session: SessionId,
 	conversation: ConversationKey,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<Access> {
+): Promise<Scope> {
 	const principal = ctx.principal;
 	if (!principal || principal.kind === "server") throw denied();
 	if (principal.kind === "worker" && principal.session !== session) throw denied();
-	const owner = await things.owner({}, ctx);
 
-	const caller = callerKey(principal);
-	const access = await ctx.get(SessionAccess, { session, callerKey: caller });
+	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
 	const answer = await until(access.answer, (value) => value !== undefined, ctx);
 	if (!answer?.ticks.includes(principal.kind === "person" ? "send" : "read")) throw denied();
 
@@ -60,31 +58,11 @@ export async function browserScope(
 		const { rows } = await until(agent.subagents, (value) => value !== undefined, ctx);
 		if (!rows.some((row) => row.conversation === conversation)) throw denied();
 	}
-	// Settings reflect a move immediately; the worker's most recent report may still name the old folder.
-	const { rows } = await until(agent.settings, (value) => value !== undefined, ctx);
-	const chosen = (key: ConversationKey) => rows.find((row) => row.conversation === key)?.location;
-	const own = chosen(conversation);
-	const primary = chosen(main);
-	const location = own !== undefined ? own : primary !== undefined ? primary : agent.location.value;
-	if (!location) throw denied();
-	const machine = await things.answerOf({ workspace: session, thing: location.machine, callerKey: caller }, ctx);
-	const local = machine?.kind === ThisDevice.name;
-	if (local) {
-		if (!machine.ticks.includes(principal.kind === "worker" ? "work" : "read")) throw denied();
-	} else {
-		// Another machine: computer use's rule, an agent needs Work there, a person Use.
-		const given = machine !== null && machine.implements === Machine.name ? machine : undefined;
-		checkMachine(location.machine, callerOfPrincipal(principal), given);
-	}
+
+	const device = await ctx.get(OneThing, { kind: ThisDevice.name });
+	const machine = (await until(device.thing, (id) => id !== "", ctx)) as ThingId;
+	const caller = callerOfPrincipal(principal);
+	checkMachine(machine, caller, await machineAnswer(things, session, machine, caller, ctx));
 	ctx.abortSignal?.throwIfAborted();
-	return {
-		// Each session has its own browser: its own profile and Chrome, its conversations' tabs inside it.
-		project: session,
-		conversation: `${session}:${conversation}`,
-		folder: location.folder,
-		agent: principal.kind === "worker",
-		files: local && (principal.kind === "worker" || machine.ticks.includes("use")),
-		install: principal.kind === "person" && principal.person === owner,
-		...(local ? {} : { machine: location.machine }),
-	};
+	return { conversation: `${session}:${conversation}`, agent: principal.kind === "worker" };
 }

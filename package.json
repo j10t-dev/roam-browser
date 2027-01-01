@@ -1,9 +1,9 @@
 {
-	"name": "pi-roam-browser",
+	"name": "j10t-browser",
 	"private": true,
-	"repository": "github:rolandkakonyi/pi-roam-browser",
+	"repository": "github:j10t-dev/roam-browser",
 	"version": "0.1.0",
-	"description": "A Chromium browser beside Pi Roam conversations, with shared control, annotations and developer tools.",
+	"description": "A browser on Roam's own machine, beside the conversation, that people and agents use together.",
 	"keywords": [
 		"pi-roam-plugin"
 	],
@@ -23,7 +23,6 @@
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"@types/node": "22.19.19",
-		"@types/ws": "^8.18.1",
 		"jsdom": "31.0.1",
 		"typescript": "7.1.1-rc"
 	},
@@ -31,18 +30,15 @@
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
 		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
-		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\"",
-		"test:e2e": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 test/e2e.ts"
+		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\""
 	},
 	"dependencies": {
-		"playwright": "1.66.1",
-		"ws": "8.23.2"
+		"playwright": "1.66.1"
 	},
 	"license": "MIT",
 	"chord": {
 		"external": [
-			"playwright",
-			"ws"
+			"playwright"
 		]
 	}
 }

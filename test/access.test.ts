@@ -14,7 +14,6 @@ import { callerKey, makeWorkspace, SessionAccess, Things } from "@earendil-works
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, person, ROOT_CONVERSATION, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { browserScope } from "../access.ts";
-import { keptSwitches } from "../contract.ts";
 import { localServer } from "./plugin-root.ts";
 
 it("lets in the session's own agent and whoever may message it, and checks that on each call", async (t) => {
@@ -54,16 +53,8 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	const worker = { kind: "worker", session } as const;
 	const scope = (principal: PiRoamPrincipal, at: SessionId = session, conversation = ROOT_CONVERSATION) =>
 		server.host.root((ctx) => browserScope(things, at, conversation, ctx), context, { principal });
-	// Each session has its own browser (profile and Chrome).
-	const expected = {
-		project: session,
-		folder: server.home,
-		conversation: `${session}:${ROOT_CONVERSATION}`,
-		agent: false,
-		files: true,
-		install: true,
-	};
-	const agentAccess = { ...expected, agent: true, install: false };
+	const expected = { conversation: `${session}:${ROOT_CONVERSATION}`, agent: false };
+	const agentAccess = { ...expected, agent: true };
 	assert.deepEqual(await scope(user), expected);
 	assert.deepEqual(await scope(worker), agentAccess);
 	const denied = /permission to message/;
@@ -94,15 +85,16 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	assert.deepEqual(await scope(worker), agentAccess);
 	await assert.rejects(scope({ kind: "server" }), denied);
 	const other = await createSession(pi, false);
-	assert.equal((await scope(user, other)).project, other);
+	assert.equal((await scope(user, other)).conversation, `${other}:${ROOT_CONVERSATION}`);
 	await assert.rejects(scope(worker, other), denied);
 
 	const add = (name: string, role: "viewer" | "participant" | "editor") =>
 		person(server, { name, in: [session], role }, context);
 	await assert.rejects(scope(await add("Viewer", "viewer")), denied);
 	const participant = await add("Participant", "participant");
-	assert.deepEqual(await scope(participant), { ...expected, files: false, install: false });
-	assert.deepEqual(await scope(await add("Editor", "editor")), { ...expected, install: false });
+	// Driving a browser on This device takes Use there, which a participant lacks.
+	await assert.rejects(scope(participant));
+	assert.deepEqual(await scope(await add("Editor", "editor")), expected);
 	// Company changes nothing for those already here, and opens no other session.
 	assert.deepEqual(await scope(user), expected);
 	assert.deepEqual(await scope(worker), agentAccess);
@@ -118,9 +110,4 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	);
 	await assert.rejects(scope(user));
 	await assert.rejects(scope(worker));
-});
-
-it("loads switches kept while there was a `profile` tool", () => {
-	assert.deepEqual(keptSwitches(["evaluate", "profile", "manage"]), ["evaluate", "manage"]);
-	assert.deepEqual(keptSwitches([]), []);
 });

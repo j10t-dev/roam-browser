@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "rolandkakonyi.browser",
+	"name": "j10t.browser",
 	"version": "0.1.0",
-	"title": "Pi Roam Browser",
-	"description": "A Chromium browser beside Pi Roam conversations, with shared control, annotations and developer tools.",
+	"title": "Shared browser",
+	"description": "An ordinary browser on Roam's own machine, beside the conversation, that people and agents use together.",
 	"requires": ["pi.harness", "pi.sessions", "pi.transcript", "pi.files", "pi.environments"]
 }

@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, Command, Reply, Scope } from "../protocol.ts";
+import { connectSharedBrowser } from "../shared-browser.ts";
+import { startBrowser } from "./ordinary-browser.ts";
 
 async function fixture(t: TestContext, idle?: number) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
-	const folder = join(root, "project");
-	await mkdir(folder);
-	const engine = new BrowserEngine(join(root, "profiles"), chromium, idle);
+	const browser = await startBrowser(join(root, "profile"));
+	const connect = () => connectSharedBrowser(browser.address);
+	const engine = new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle });
 	const slow = Promise.withResolvers<void>();
 	const server = createServer((req, res) => {
 		if (req.url === "/file") {
@@ -41,19 +42,20 @@ async function fixture(t: TestContext, idle?: number) {
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 	t.after(async () => {
 		await engine.close();
+		await browser.end();
 		server.close();
-		await rm(root, { recursive: true, force: true });
+		await rm(root, { recursive: true, force: true, maxRetries: 10 });
 	});
 	const address = server.address();
 	assert(address && typeof address !== "string");
 	const url = `http://127.0.0.1:${address.port}/`;
-	const scope = { folder, conversation: "main", project: "project", agent: true };
+	const scope = { conversation: "main", agent: true };
 	const run = (command: Command, override?: Partial<Scope>) => engine.run({ ...scope, ...override }, command);
 	const human = (command: Command) => run(command, { agent: false });
 	// As a mounted pane asks: by its own name, so it gets the tab's video.
 	const state = async (since?: number) => (await human({ action: "state", since, viewer: "pane" })).state!;
 	const evaluate = async (script: string) => (await run({ action: "evaluate", script })).result;
-	return { url, run, human, evaluate, state, engine, folder, root, slow: slow.promise };
+	return { url, run, human, evaluate, state, engine, slow: slow.promise };
 }
 
 /** A frame's video chunks: their sizes and whether each is a key frame (`packChunks`). */
@@ -91,10 +93,10 @@ test("pane measurements resize automatic tabs without pausing or replacing an ag
 	const first = (await measure()).state!;
 	assert.equal(first.control, "idle");
 	assert.deepEqual(await evaluate("[innerWidth, innerHeight]"), [509, 714]);
-	await run({ action: "resize", width: 375, height: 720 });
+	await run({ action: "resize", width: 620, height: 720 });
 	const fixed = (await measure()).state!;
 	assert.equal(fixed.fitPane, false);
-	assert.deepEqual(await evaluate("[innerWidth, innerHeight]"), [375, 720]);
+	assert.deepEqual(await evaluate("[innerWidth, innerHeight]"), [620, 720]);
 	await run({ action: "new" });
 	assert.deepEqual((await measure()).state!.viewport, pane);
 	await run({ action: "switch", tab: first.active });
@@ -120,8 +122,8 @@ test("Chromium renders revisioned frames, accepts input and captures matching DO
 	await run({ action: "key", key: "ArrowLeft" });
 	await run({ action: "type", text: "!" });
 	assert.equal(await evaluate("document.querySelector('#text').value"), "ab!c");
-	await run({ action: "resize", width: 375, height: 720 });
-	assert.deepEqual(await evaluate("Promise.resolve([innerWidth,innerHeight])"), [375, 720]);
+	await run({ action: "resize", width: 620, height: 720 });
+	assert.deepEqual(await evaluate("Promise.resolve([innerWidth,innerHeight])"), [620, 720]);
 	await run({ action: "scroll", dx: 0, dy: 200 });
 	await until(state, (s) => s.revision > initial.revision && s.scroll?.y === 200);
 	await evaluate("scrollTo(0,0)");
@@ -131,7 +133,7 @@ test("Chromium renders revisioned frames, accepts input and captures matching DO
 	assert.match(annotation!.element!, /#button/);
 	assert.equal(annotation!.styles!.color, "rgb(10, 20, 30)");
 	assert.equal(annotation!.region.width, 100);
-	assert.deepEqual(annotation!.viewport, { width: 375, height: 720 });
+	assert.deepEqual(annotation!.viewport, { width: 620, height: 720 });
 	assert.match(annotation!.screenshot, /^\/9j\//);
 	const region = { x: 11, y: 15, width: 104, height: 67 };
 	assert.deepEqual((await human({ action: "annotate", ...region })).annotation!.region, region);
@@ -339,9 +341,9 @@ test("Pi's long typing and its wait for an element let a person's keys in betwee
 	await run({ action: "navigate", url });
 	const missing = assert.rejects(run({ action: "click", selector: "#missing" }), /paused/);
 	await evaluate("document.querySelector('#lines').focus()");
-	const typing = run({ action: "type", text: "a".repeat(2000) });
+	const typing = run({ action: "type", text: "a".repeat(1000) });
 	await human({ action: "type", text: "B" });
-	assert.ok(Number(await evaluate("document.querySelector('#lines').value.length")) < 1000);
+	assert.ok(Number(await evaluate("document.querySelector('#lines').value.length")) < 500);
 	await typing;
 	assert.match(String(await evaluate("document.querySelector('#lines').value")), /^a+Ba+$/);
 	await human({ action: "pause" });
@@ -610,7 +612,7 @@ test("a pasted picture is a file in the page's paste event", async (t) => {
 	);
 });
 
-test("project authentication persists, tabs are conversation-scoped and other profiles stay isolated", async (t) => {
+test("cookies outlive the connection and are everyone's, and tabs are each conversation's own", async (t) => {
 	const { url, engine, state, run, evaluate } = await fixture(t);
 	await run({ action: "new", url });
 	const first = await state();
@@ -629,9 +631,6 @@ test("project authentication persists, tabs are conversation-scoped and other pr
 	await engine.close();
 	await run({ action: "navigate", url });
 	assert.equal(await evaluate("document.cookie"), "test=one");
-	const different = { project: "other" };
-	await run({ action: "navigate", url }, different);
-	assert.equal((await run({ action: "evaluate", script: "document.cookie" }, different)).result, "");
 	await assert.rejects(run({ action: "navigate", url: "file:///etc/hosts" }), /HTTP/);
 });
 
@@ -736,25 +735,6 @@ test("a pause blocks all project agents, interrupts pending actions and discards
 	assert.match(String((await run({ action: "diagnostics", panel: "network" })).result), /GET 200 document/);
 	assert.match(String((await run({ action: "diagnostics", panel: "console" })).result), /loaded/);
 	assert.equal(await evaluate("performance.getEntriesByType('resource').some(r=>r.name.endsWith('private'))"), false);
-});
-
-test("uploads and downloads are regular project files only, with no overwrite or symlink escape", async (t) => {
-	const { url, root, folder, run, evaluate } = await fixture(t);
-	await run({ action: "navigate", url });
-	await writeFile(join(folder, "in.txt"), "from project");
-	await writeFile(join(root, "out.txt"), "outside");
-	await symlink(root, join(folder, "link"), "junction");
-	const upload = (path: string) => run({ action: "upload", selector: "#file", path });
-	const download = (path: string) => run({ action: "download", selector: "a", path });
-	await assert.rejects(upload("link/out.txt"), /inside the project/);
-	await assert.rejects(download("../bad.txt"), /inside the project/);
-	await assert.rejects(download("link/bad.txt"), /inside the project/);
-	await upload("in.txt");
-	assert.equal(await evaluate("document.querySelector('#file').files[0].text()"), "from project");
-	await download("out.txt");
-	assert.equal(await readFile(join(folder, "out.txt"), "utf8"), "from Chromium");
-	await assert.rejects(download("in.txt"), /EEXIST/);
-	assert.equal(await readFile(join(folder, "in.txt"), "utf8"), "from project");
 });
 
 test("pane polling does not keep an idle profile alive or end a pause", async (t) => {
