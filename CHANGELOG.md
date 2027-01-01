@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- Downloads: a file a page downloads is saved in the folder the conversation works in. The pane and `tabs` say how far it is, where it was saved, or why not. The browser needs a folder for it: see "Install" in the README.
+
 ### Fixed
 
 - The browser works in sessions where This device is hidden. An agent needs Browser tools switched on at its session, a person permission to message it; neither needs a role on This device any more.

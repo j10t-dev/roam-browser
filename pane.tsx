@@ -12,7 +12,16 @@ import { useRef, useState } from "react";
 import { readPicture, writeCopied } from "./clipboard.ts";
 import { copies } from "./keys.ts";
 import styles from "./pane.module.css";
-import { type Annotation, type BrowserState, type Command, type Panel, pasteLimit, type Reply } from "./protocol.ts";
+import {
+	type Annotation,
+	type BrowserState,
+	type Command,
+	type DownloadRow,
+	type Panel,
+	pasteLimit,
+	type Reply,
+	sizeText,
+} from "./protocol.ts";
 import { bounds, type InTab, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
@@ -182,6 +191,48 @@ function Pin({
 				{index}
 			</button>
 		</div>
+	);
+}
+
+function downloadText(row: DownloadRow): string {
+	switch (row.state) {
+		case "getting":
+			return row.received ? `Downloading… ${sizeText(row.received)} so far` : "Downloading…";
+		case "saving":
+			return "Saving it in this session's folder…";
+		case "saved":
+			return `Saved on ${row.machine}: ${row.path}`;
+		case "failed":
+			return `Not saved. ${row.why}`;
+	}
+}
+
+/** The conversation's downloads, newest first. One that ended goes when it is dismissed, or with the pane. */
+function DownloadList({ rows }: { rows: readonly DownloadRow[] }) {
+	const [dismissed, setDismissed] = useState<readonly string[]>([]);
+	const shown = rows.filter(({ id }) => !dismissed.includes(id)).reverse();
+	if (shown.length === 0) return null;
+	return (
+		<ul className={styles.downloads} aria-label="Downloads">
+			{shown.map((row) => (
+				<li key={row.id} data-state={row.state}>
+					<div>
+						<strong>{row.name}</strong>
+						{row.size !== undefined && <span>{sizeText(row.size)}</span>}
+						<p>{downloadText(row)}</p>
+					</div>
+					{(row.state === "saved" || row.state === "failed") && (
+						<button
+							type="button"
+							aria-label={`Dismiss ${row.name}`}
+							onClick={() => setDismissed([...dismissed, row.id])}
+						>
+							<CloseIcon size={16} />
+						</button>
+					)}
+				</li>
+			))}
+		</ul>
 	);
 }
 
@@ -470,6 +521,7 @@ export function BrowserPane({ run, send }: BrowserProps) {
 							)}
 						</div>
 					)}
+					<DownloadList rows={state.downloads} />
 					<div className={styles.status} data-control={state.control}>
 						<span>
 							{paused

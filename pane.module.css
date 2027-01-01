@@ -222,6 +222,41 @@
 .panel p {
 	color: var(--muted);
 }
+.downloads {
+	flex: none;
+	max-height: 30%;
+	overflow: auto;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border-top: 1px solid var(--line);
+}
+.downloads li {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 6px 6px 10px;
+}
+.downloads li > div {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.downloads span {
+	margin-inline-start: 8px;
+	color: var(--muted);
+}
+.downloads p {
+	margin: 2px 0 0;
+	color: var(--muted);
+	user-select: text;
+}
+.downloads [data-state="saved"] p {
+	color: var(--semantic-color-text-positive);
+}
+.downloads [data-state="failed"] p {
+	color: var(--semantic-color-text-negative);
+}
 .status,
 .error {
 	justify-content: space-between;

@@ -25,6 +25,7 @@ const initial: BrowserState = {
 	control: "agent",
 	frame: new Uint8Array([0xff, 0xd8]),
 	revision: 7,
+	downloads: [],
 };
 
 async function render() {
@@ -620,4 +621,35 @@ it("keeps frames and diagnostics tied to their tab when switching", async () => 
 	await page.screen.findByText("Waiting for page…");
 	assert.equal(page.screen.queryByText("entry: console"), null);
 	assert.equal(page.screen.queryByLabelText("Browser page"), null);
+});
+
+it("shows each download: how much has come, where it was saved, or why not; one that ended can be dismissed", async () => {
+	const { state } = await render();
+	state.downloads = [
+		{ id: "a", name: "ring.stl", state: "getting", received: 3_100_000, size: 8_200_000 },
+		{ id: "b", name: "vase.3mf", state: "getting", received: 0 },
+		{ id: "c", name: "box.zip", state: "saving", size: 950_000 },
+		{
+			id: "d",
+			name: "splint.stl",
+			state: "saved",
+			size: 12_000,
+			machine: "framework",
+			path: "/home/me/downloads/splint.stl",
+		},
+		{ id: "e", name: "setup.exe", state: "failed", why: "It could be a program." },
+	];
+	const list = await page.screen.findByRole("list", { name: "Downloads" });
+	const rows = () => [...list.querySelectorAll("li")].map((row) => row.textContent);
+	// The newest first, where a person looks.
+	assert.deepEqual(rows(), [
+		"setup.exeNot saved. It could be a program.",
+		"splint.stl12 kBSaved on framework: /home/me/downloads/splint.stl",
+		"box.zip950 kBSaving it in this session's folder…",
+		"vase.3mfDownloading…",
+		"ring.stl8.2 MBDownloading… 3.1 MB so far",
+	]);
+	assert.equal(page.screen.queryByRole("button", { name: "Dismiss ring.stl" }), null);
+	await click("Dismiss setup.exe");
+	await waitFor(() => assert.equal(rows().length, 4));
 });

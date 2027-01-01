@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { keepFromAsking } from "./blocked.ts";
 import { diagnostics, pageAction } from "./browser-page.ts";
+import { Downloads, type DownloadsOptions } from "./downloads.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 import { openWindow } from "./shared-browser.ts";
 import { TabStore } from "./tab-store.ts";
@@ -263,6 +264,7 @@ class Tab {
 
 /** One conversation's tabs. */
 type Group = {
+	readonly conversation: string;
 	tabs: Tab[];
 	active?: Tab;
 	opening?: Promise<void>;
@@ -279,6 +281,7 @@ export type EngineOptions = {
 	tabsFile: string;
 	/** How long a conversation leaves its tabs unused before they close. */
 	idleMs?: number;
+	downloads: DownloadsOptions;
 };
 
 /**
@@ -296,12 +299,14 @@ export class BrowserEngine {
 	private readonly connect: () => Promise<BrowserContext>;
 	private readonly savedTabs: TabStore;
 	private readonly idleMs: number;
+	private readonly downloads: Downloads;
 
 	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
-	constructor({ connect, tabsFile, idleMs = idleTimeout }: EngineOptions) {
+	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads }: EngineOptions) {
 		this.connect = connect;
 		this.savedTabs = new TabStore(tabsFile);
 		this.idleMs = idleMs;
+		this.downloads = new Downloads(downloads);
 	}
 
 	/** Ends this engine for good: its tabs close, and the browser stays. */
@@ -342,6 +347,7 @@ export class BrowserEngine {
 		const sized = tab.startSize().catch(() => {});
 		group.tabs.push(tab);
 		group.active = tab;
+		page.on("download", (download) => void this.downloads.take(group.conversation, download));
 		page.on("popup", (popup) => void this.track(group, popup));
 		page.on("close", () => {
 			tab.stop();
@@ -359,6 +365,7 @@ export class BrowserEngine {
 			const opening: Promise<BrowserContext> = this.connect()
 				.then(async (context) => {
 					await keepFromAsking(context);
+					await this.downloads.follow(context);
 					context.setDefaultTimeout(10_000);
 					context.setDefaultNavigationTimeout(30_000);
 					this.capturer = new Capturer(context);
@@ -454,6 +461,7 @@ export class BrowserEngine {
 			control: this.access.signal.aborted ? "paused" : group.agents ? "agent" : "idle",
 			revision: revision ?? active?.shown ?? 0,
 			scroll: active?.scroll,
+			downloads: this.downloads.of(group.conversation),
 			frame,
 			...(active?.video.failed && { error: `The page can't be shown: ${active.video.failed}` }),
 		};
@@ -487,7 +495,7 @@ export class BrowserEngine {
 			this.access.abort(new Error("Pi is paused in this browser. Wait for a person to resume it."));
 			return {};
 		}
-		const group: Group = this.groups.get(conversation) ?? { tabs: [], agents: 0 };
+		const group: Group = this.groups.get(conversation) ?? { conversation, tabs: [], agents: 0 };
 		if (poll && this.idled.has(conversation))
 			return command.action === "state" ? { state: await this.state(group) } : { result: [] };
 		this.idled.delete(conversation);

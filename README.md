@@ -15,11 +15,13 @@ sudo apt-get install --no-install-recommends chromium xvfb xauth fonts-liberatio
 sudo useradd --system --home-dir /var/lib/roam-browser --shell /usr/sbin/nologin roam-browser
 sudo cp deployment/roam-browser.service /etc/systemd/system/
 sudo install -D -m 644 deployment/roam-browser-policy.json /etc/chromium/policies/managed/roam-browser.json
+sudo install -m 644 deployment/roam-browser-downloads.conf /etc/tmpfiles.d/
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/roam-browser-downloads.conf
 sudo systemctl daemon-reload
 sudo systemctl enable --now roam-browser
 ```
 
-The policy keeps pages and agents from opening the address the browser is controlled through. Nothing else may use this browser: the plugin closes every tab it didn't open.
+The third file makes the folder downloads pass through. It names Roam's account `roam`: change that if yours is another. The policy keeps pages and agents from opening the address the browser is controlled through. Nothing else may use this browser: the plugin closes every tab it didn't open.
 
 **2. The plugin.** `pi-roam plugin install git:github.com/j10t-dev/roam-browser`
 
@@ -30,6 +32,8 @@ The policy keeps pages and agents from opening the address the browser is contro
 - **The pane:** in a session, **+ → Browser**. It also opens when an agent uses the browser.
 - **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
 - **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
+- **Downloads:** a file a page downloads is saved in `downloads` in the folder the conversation works in, on the machine it works on. The pane shows its name, size and how far it is, then where it was saved or why not. Agents see the same with `tabs`, for their own conversation only. Make `downloads` a link to keep the files elsewhere, such as in a folder that isn't backed up.
+- **What is saved:** models, pictures, PDFs, text files, and zips that hold only those, up to 200 MB each and 30 an hour. Anything that could be a program is refused. Nothing is opened, run or unpacked, a file that is there is never overwritten, and the copy on Roam's machine is removed.
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
 - **Who may use it:** people who may message the session, and its agents where Browser tools are switched on. Neither needs a role on This device, so a place can hide that machine from its agents and still have the browser.
 
@@ -39,6 +43,9 @@ The policy keeps pages and agents from opening the address the browser is contro
 - **Port 9222 has no password.** It listens on that machine only, but any program there can control the browser, an agent's shell included. The switches stop agents' tools, not that.
 - **It reaches what Roam's machine reaches,** the home network and the web pages of programs on that machine included. So does every agent with Browser tools, also where This device is hidden. So does everyone who may message any session, guests included; they can also pause and resume the agents of every session.
 - **The browser doesn't tell websites that a program drives it,** because it is an ordinary one that was started by hand, so to speak. Sites may still ask for a robot check. A person has to pass it, in the pane.
+- **A download is checked by its name only,** and a zip by the names in it. What is inside a file still comes from a stranger.
+- **Whoever may message a session can save files into its folder** this way, also without a role on its machine.
+- **The list of downloads is forgotten when Roam restarts.** The saved files stay. A download under way then is lost.
 - **Many sites forbid automated use.** Google Search is one.
 - **A page that takes too much memory ends,** and its tab closes.
 - **Pages are at least 500 pixels wide,** as in any browser window. A narrower pane shows them smaller.

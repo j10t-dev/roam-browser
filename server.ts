@@ -1,15 +1,27 @@
 import { join } from "node:path";
-import { allow, contribute, defineFacet, deny, invalid, isChordError } from "@earendil-works/pi-roam/v1";
-import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { callerOfPrincipal, givesTo, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import {
+	allow,
+	BACKGROUND_CONTEXT,
+	contribute,
+	defineFacet,
+	deny,
+	invalid,
+	isChordError,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { browserScope } from "./access.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
+import type { SaveDownload } from "./downloads.ts";
 import { BrowserEngine } from "./engine.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
 import type { Reply } from "./protocol.ts";
-import { connectSharedBrowser, SHARED_BROWSER_ADDRESS } from "./shared-browser.ts";
+import { downloadPlace, saveInFolder } from "./session-folder.ts";
+import { connectSharedBrowser, SHARED_BROWSER_ADDRESS, SHARED_DOWNLOADS_FOLDER } from "./shared-browser.ts";
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
 const present = allow({});
@@ -28,11 +40,29 @@ export default defineFacet((host) => {
 	let engine: BrowserEngine | undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		const connections = self.registry(MachineConnections);
+		// As the session's agent: a download goes only where that agent could write itself.
+		const save: SaveDownload = ({ conversation: scope, name, file }) => {
+			const [session, conversation] = scope.split(":") as [SessionId, ConversationKey];
+			return runtime.value.host.root(
+				async (ctx) => {
+					const { machine, folder } = await downloadPlace(session, conversation, ctx);
+					const things = await ctx.get(Things, {});
+					const host = await reachMachine(things, connections.value, session, machine, ctx);
+					if (!host) throw new Error("The session's machine can't be reached now, so the file was not saved.");
+					const path = await saveInFolder(host.env, folder, { name, file }, ctx);
+					return { path, machine: (await things.nameOf({ thing: machine }, ctx)) ?? "its machine" };
+				},
+				BACKGROUND_CONTEXT,
+				{ principal: { kind: "worker", session } },
+			);
+		};
 		self.open(
 			async () => {
 				engine = new BrowserEngine({
 					connect: () => connectSharedBrowser(SHARED_BROWSER_ADDRESS),
 					tabsFile: join(runtime.value.dataDir, browserPlugin.name, "tabs.json"),
+					downloads: { folder: SHARED_DOWNLOADS_FOLDER, save },
 				});
 				return engine;
 			},

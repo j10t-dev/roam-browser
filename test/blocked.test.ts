@@ -47,8 +47,9 @@ const pages: Record<string, string> = {
 async function fixture(t: TestContext) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
 	const browser = await startBrowser(join(root, "profile"));
-	const connect = () => connectSharedBrowser(browser.address);
-	const engine = new BrowserEngine({ connect, tabsFile: join(root, "tabs.json") });
+	const downloads = { folder: join(root, "downloads"), save: () => assert.fail("Nothing is downloaded here") };
+	const connect = () => connectSharedBrowser(browser.address, downloads.folder);
+	const engine = new BrowserEngine({ connect, downloads, tabsFile: join(root, "tabs.json") });
 	let port = 0;
 	const server = createServer((request, response) => {
 		request.resume();

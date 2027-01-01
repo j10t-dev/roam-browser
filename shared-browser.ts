@@ -6,12 +6,19 @@ import { type BrowserContext, chromium, type Page } from "playwright";
 /** Where the shared browser listens, on Roam's own machine only. */
 export const SHARED_BROWSER_ADDRESS = "http://127.0.0.1:9222";
 
+/** Where it puts downloads: the one folder both it and Roam may write to. Each leaves as soon as it is saved. */
+export const SHARED_DOWNLOADS_FOLDER = "/var/lib/roam-browser-downloads";
+
 /**
- * Connects to the browser at `address`. Pages an earlier connection left behind are closed. One blank page stays open
+ * Connects to the browser at `address`, which puts its downloads into `downloadsFolder`. Pages an earlier connection left behind are closed. One blank page stays open
  * throughout, because Chromium ends with its last window. Closing the context closes every other page and disconnects.
  */
-export async function connectSharedBrowser(address: string): Promise<BrowserContext> {
-	const browser = await chromium.connectOverCDP(address, { timeout: 10_000 }).catch((cause: unknown) => {
+export async function connectSharedBrowser(
+	address: string,
+	downloadsFolder = SHARED_DOWNLOADS_FOLDER,
+): Promise<BrowserContext> {
+	const options = { timeout: 10_000, artifactsDir: downloadsFolder };
+	const browser = await chromium.connectOverCDP(address, options).catch((cause: unknown) => {
 		throw new Error(`The shared browser doesn't answer at ${address}. It has to run on Roam's own machine.`, {
 			cause,
 		});

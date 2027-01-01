@@ -89,6 +89,14 @@ export const Command = union([
 	obj({ action: lit("inspect"), ...inTab, ...parameters.inspect }),
 ]);
 export type Command = Static<typeof Command>;
+/** A download as the pane and the agent see it. Sizes are in bytes; `size` is missing while a site hasn't told it. */
+export type DownloadRow = { readonly id: string; readonly name: string } & (
+	| { readonly state: "getting"; readonly received: number; readonly size?: number }
+	| { readonly state: "saving"; readonly size: number }
+	| { readonly state: "saved"; readonly size: number; readonly path: string; readonly machine: string }
+	| { readonly state: "failed"; readonly size?: number; readonly why: string }
+);
+
 export type BrowserState = {
 	scroll?: Point;
 	tabs: { id: string; title: string; url: string }[];
@@ -98,6 +106,8 @@ export type BrowserState = {
 	/** Who acts now: `agent` while one of its calls runs, `paused` while a person keeps agents out. */
 	control: "agent" | "paused" | "idle";
 	revision: number;
+	/** This conversation's downloads, oldest first. */
+	downloads: DownloadRow[];
 	/** The page's video: chunks from a key frame on (`packChunks`). */
 	frame?: Uint8Array<ArrayBuffer>;
 	/** Why the page can't be shown. */
@@ -111,3 +121,9 @@ export type Reply = {
 	/** What the page copied or cut at the person's own key press. */
 	copied?: string;
 };
+
+/** A size for people: "950 kB", "8.2 MB". */
+export function sizeText(bytes: number): string {
+	const [amount, unit] = bytes < 1_000_000 ? [bytes / 1000, "kB"] : [bytes / 1_000_000, "MB"];
+	return `${amount.toLocaleString("en", { maximumFractionDigits: amount < 10 ? 1 : 0 })} ${unit}`;
+}

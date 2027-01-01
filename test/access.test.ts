@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import {
+	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type KindName,
 	type PiRoamPrincipal,
@@ -27,6 +30,7 @@ import { ids, owner, person, ROOT_CONVERSATION, testServer, within } from "@eare
 import { browserScope } from "../access.ts";
 import { type BROWSER_SWITCHES, BrowserToolsKind } from "../contract.ts";
 import type { Command } from "../protocol.ts";
+import { downloadPlace } from "../session-folder.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
 const look: Command["action"] = "tabs";
@@ -129,6 +133,60 @@ it("GIVEN This device hidden and no tools on WHEN a person who may message the s
 	assert.equal((await scope(user, session, { action: "state" })).agent, false);
 	const viewer = await person(server, { name: "Viewer", in: [session], role: "viewer" }, context);
 	await assert.rejects(scope(viewer, session, { action: "state" }), /permission to message/);
+});
+
+it("GIVEN a session that works in a folder WHEN a download is to be saved THEN it goes to that folder and machine", async (t) => {
+	const { server, project, createSession } = await piWithProject(t);
+	const session = await createSession(project, true);
+	const place = await server.host.root((ctx) => downloadPlace(session, ROOT_CONVERSATION, ctx), context, {
+		principal: { kind: "worker", session },
+	});
+	assert.equal(place.folder, server.home);
+	assert.match(place.machine, /./);
+});
+
+it("GIVEN a subagent with a folder of its own WHEN it is archived during a download THEN the file still goes to that folder", async (t) => {
+	const { server, user, project, createSession } = await piWithProject(t);
+	const session = await createSession(project, true);
+	const worker = { kind: "worker", session } as const;
+	const sub = ids.conversation("2");
+	const folder = await mkdtemp(join(server.home, "own-"));
+	const place = (conversation = sub) =>
+		server.host.root((ctx) => downloadPlace(session, conversation, ctx), context, { principal: worker });
+	const { machine } = await place(ROOT_CONVERSATION);
+	const agentOf = async (ctx: Ctx<PiRoamPrincipal>) => {
+		const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(ctx.principal!) });
+		const answer = await until(access.answer, (value) => value !== undefined, ctx);
+		return ctx.get(AgentKind.contract, { workspace: session, thing: answer!.agentThing });
+	};
+	await server.host.root(
+		async (ctx) =>
+			withTicks(await agentOf(ctx), "spawn")!.addAgent(
+				{ conversation: sub, name: "Finder", location: { machine, folder } },
+				ctx,
+			),
+		context,
+		{ principal: worker },
+	);
+	assert.equal((await place()).folder, folder);
+	await server.host.root(
+		async (ctx) => withTicks(await agentOf(ctx), "archive")!.archiveAgent({ conversation: sub, archived: true }, ctx),
+		context,
+		{ principal: user },
+	);
+	assert.equal((await place()).folder, folder);
+});
+
+it("GIVEN a session whose machine is hidden from it WHEN a download is to be saved THEN it is refused", async (t) => {
+	const { server, project, createSession, hide } = await piWithProject(t);
+	const session = await createSession(project, true);
+	await hide(project, ThisDevice.name);
+	await assert.rejects(
+		server.host.root((ctx) => downloadPlace(session, ROOT_CONVERSATION, ctx), context, {
+			principal: { kind: "worker", session },
+		}),
+		/not available|no folder/,
+	);
 });
 
 it("lets in the session's own agent and whoever may message it, and checks that on each call", async (t) => {
