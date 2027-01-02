@@ -276,6 +276,10 @@ class Tab {
 	}
 }
 
+const mayMoveOn = (command: Command) =>
+	(command.action === "mouse" && (command.event === "down" || command.event === "click")) ||
+	(command.action === "key" && command.key.endsWith("Enter"));
+
 /** One conversation's tabs. */
 type Group = {
 	readonly conversation: string;
@@ -642,7 +646,10 @@ export class BrowserEngine {
 			this.remember(group, scope.conversation);
 			return { state };
 		}
-		if (isPersonsStep(command)) return group.checkout.take(command, () => this.endPurchase(group));
+		const pages = group.tabs.map((tab) => tab.page);
+		if (isPersonsStep(command)) return group.checkout.take(command, pages, () => this.endPurchase(group));
+		// The page may move on with the person's next press, and show what they typed.
+		if (!scope.agent && mayMoveOn(command)) await group.checkout.noteTyped(pages);
 		if (command.action === "tabs") return { result: await this.state(group) };
 		if (command.action === "switch" || command.action === "close") {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);

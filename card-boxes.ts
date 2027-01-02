@@ -64,17 +64,32 @@ export async function typeCard({ boxes }: CardBoxes, card: Card): Promise<void> 
 	}
 }
 
-/** Whether anything stands in a card number box of the page, whoever it belongs to. */
+/** Whether a card stands in a box of the page, whoever it belongs to and whatever it is called. */
 export async function holdsCard(page: Page): Promise<boolean> {
-	const filled = await Promise.all(
+	const typed = await Promise.all(
 		page.frames().map((frame) =>
 			frame
-				.locator('input[autocomplete~="cc-number"]')
-				.evaluateAll((boxes) => boxes.some((box) => (box as HTMLInputElement).value !== ""))
-				.catch(() => false),
+				.locator("input")
+				.evaluateAll((boxes) =>
+					boxes.map((box) => {
+						const { autocomplete, value } = box as HTMLInputElement;
+						return { value, named: autocomplete.includes("cc-number") };
+					}),
+				)
+				// It left meanwhile. Nothing typed in it is there any more.
+				.catch(() => []),
 		),
 	);
-	return filled.includes(true);
+	return typed.flat().some(({ value, named }) => (named && value !== "") || isCardNumber(value));
+}
+
+/** 13 to 19 digits whose last one fits the others, as on every card. */
+function isCardNumber(text: string): boolean {
+	if (!/^[\d -]+$/.test(text)) return false;
+	const digits = [...text.replace(/\D/g, "")].map(Number).reverse();
+	if (digits.length < 13 || digits.length > 19) return false;
+	const sum = digits.reduce((sum, digit, i) => sum + (i % 2 === 0 ? digit : digit > 4 ? digit * 2 - 9 : digit * 2), 0);
+	return sum % 10 === 0;
 }
 
 function isOneOf(address: string, companies: readonly string[]): boolean {

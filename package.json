@@ -2,7 +2,7 @@
 	"name": "j10t-browser",
 	"private": true,
 	"repository": "github:j10t-dev/roam-browser",
-	"version": "0.3.1",
+	"version": "0.3.2",
 	"description": "A browser on Roam's own machine, beside the conversation, that people and agents use together.",
 	"keywords": [
 		"pi-roam-plugin"

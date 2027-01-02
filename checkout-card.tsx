@@ -49,9 +49,10 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 		case "filled":
 			return (
 				<section className={styles.checkout} aria-label="Your details are in">
+					<p>Your details are in. Pi sees only this page's choices. You can change what is in its boxes below.</p>
 					<div className={styles.choices}>
-						<p>Your details are in. Pi sees only this page's choices.</p>
-						{button("Stop", { action: "stop", id })}
+						{button("Give it back to Pi", { action: "give_back", id })}
+						{button("Stop and empty the basket", { action: "stop", id })}
 					</div>
 				</section>
 			);
@@ -65,7 +66,7 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 					</p>
 					<div className={styles.choices}>
 						{button("I've done it", { action: "checked", id }, true)}
-						{button("Stop", { action: "stop", id })}
+						{button("Stop and empty the basket", { action: "stop", id })}
 					</div>
 				</section>
 			);
@@ -127,7 +128,8 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 					)}
 					<div className={styles.choices}>
 						{button("I've paid", { action: "paid", id }, cardIn)}
-						{button("Stop, don't buy", { action: "stop", id })}
+						{button("Give it back to Pi", { action: "give_back", id })}
+						{button("Stop and empty the basket", { action: "stop", id })}
 					</div>
 				</section>
 			);

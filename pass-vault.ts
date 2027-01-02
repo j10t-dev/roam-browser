@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Details, DetailsSource } from "./details.ts";
@@ -9,7 +10,7 @@ const VAULT = "Shopping";
 export type PassVault = { command: string; folder: string };
 
 /**
- * The person's details from the one identity in the Proton Pass vault "Shopping", and new logins saved into that vault.
+ * The person's details from the one identity in the Proton Pass vault "Shopping", and the logins of shops in that vault.
  * The key in `folder` opens nothing else. What Pass says when it fails may hold what it was given, so it is never passed on.
  */
 export function shoppingVault(vault: PassVault): DetailsSource {
@@ -25,13 +26,30 @@ export function shoppingVault(vault: PassVault): DetailsSource {
 			const view = ["item", "view", "--vault-name", VAULT, "--item-id", identity, "--output", "json"];
 			return detailsIn(JSON.parse(await pass(vault, view, "Fill in the address at a shop you said yes to")));
 		},
-		keepLogin: async ({ shop, email, password }) => {
-			const login = { title: new URL(shop).hostname, username: email, email, password, urls: [shop] };
+		passwordFor: async (shop, email) => {
+			const title = new URL(shop).hostname;
+			const view = async (id: string, field: "email" | "password") => {
+				const args = ["item", "view", "--vault-name", VAULT, "--item-id", id, "--field", field];
+				return (await pass(vault, args, "Use this shop's login again")).trim();
+			};
+			const filter = ["--filter-type", "login", "--filter-state", "active", "--sort-by", "created-desc"];
+			const listed = ["item", "list", "--vault-name", VAULT, ...filter, "--output", "json"];
+			const { items }: Listed = JSON.parse(await pass(vault, listed, "Look whether this shop has a login"));
+			for (const id of ids({ items: items?.filter((item) => item.title === title) }))
+				if ((await view(id, "email")) === email) return view(id, "password");
+			const password = newPassword();
+			const login = { title, username: email, email, password, urls: [shop] };
 			const create = ["item", "create", "login", "--vault-name", VAULT, "--from-template", "-"];
 			// By its input, as anyone on the machine can read a program's arguments.
 			await pass(vault, create, "Save the login of a new shop account", JSON.stringify(login));
+			return password;
 		},
 	};
+}
+
+/** A password most shops take: long, with a capital, a small letter, a number and a sign. */
+export function newPassword(): string {
+	return `${randomBytes(15).toString("base64url")}-7aA`;
 }
 
 /** The names of all vaults the key opens. */
@@ -79,8 +97,10 @@ async function pass(
 	return output;
 }
 
+type Listed = { items?: readonly Record<string, unknown>[] };
+
 /** The ids of the listed items: `items[].id`, or `item_id`. */
-function ids(listed: { items?: readonly Record<string, unknown>[] }): string[] {
+function ids(listed: Listed): string[] {
 	return (listed.items ?? []).map((item) => item.item_id ?? item.id).filter((id) => typeof id === "string");
 }
 

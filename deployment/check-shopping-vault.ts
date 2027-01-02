@@ -11,11 +11,7 @@
 		const needed = ["fullName", "email", "street", "city", "postcode"];
 		const missing = details.filter(([name, value]) => needed.includes(name) && !value).map(([name]) => name);
 		if (missing.length > 0) throw new Error(`Your identity in ${VAULT} lacks: ${missing.join(", ")}.`);
-		await vault.keepLogin({
-			shop: "https://roam-check.invalid",
-			email: "check@roam-check.invalid",
-			password: "only-a-check",
-		});
+		await vault.passwordFor("https://roam-check.invalid", "check@roam-check.invalid");
 		await trashLogin(connection, "roam-check.invalid");
 		const there = details.filter(([, value]) => value).map(([name]) => name);
 		console.log(`It opens ${VAULT} only. Found: ${there.join(", ")}. A login could be saved.`);

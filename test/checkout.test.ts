@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
-import type { Login } from "../details.ts";
 import { BrowserEngine } from "../engine.ts";
+import { newPassword } from "../pass-vault.ts";
 import { Pause } from "../pause.ts";
 import type { Command } from "../protocol.ts";
 import { connectShopBrowser } from "../shared-browser.ts";
@@ -30,7 +30,7 @@ const boxes = {
 	email: "#email",
 	street: "#street",
 	postcode: "#postcode",
-	newPassword: "#password",
+	newPassword: ".secret",
 };
 const card = { action: "card", number: "4242 4242 4242 4242", expiry: "12/2030", code: "123" } as const;
 
@@ -38,7 +38,7 @@ const card = { action: "card", number: "4242 4242 4242 4242", expiry: "12/2030",
 const cardBoxes = `<body oninput="parent.postMessage([...document.querySelectorAll('input')].map((box) => box.value).join(), '*')">
 	<input autocomplete="cc-number"><input autocomplete="cc-exp"><input autocomplete="cc-csc">`;
 const shopPage = (cardAddress: string) => `<!doctype html><title>Shop</title>
-	<h1>Checkout</h1><form onsubmit="return false"><input id="name"><input id="email"><input id="street"><input id="postcode"><input id="password" type="password"></form>
+	<h1>Checkout</h1><form onsubmit="return false"><input id="name"><input id="email"><input id="street"><input id="postcode"><input class="secret" type="password" hidden><input id="password" type="password" class="secret"><label>Confirm password<input id="again" type="password" class="secret"></label><label>County<input id="county"></label><textarea id="note"></textarea></form>
 	<label><input type="radio" name="way">Standard delivery, £3.50</label>
 	<button id="go" onclick="next.hidden=false; to.textContent='Deliver to '+street.value.toUpperCase(); code.textContent=postcode.value.replace(' ','')">Continue</button>
 	<div id="next" hidden><h2 id="to"></h2><h2 id="code"></h2><h2>Arrives Monday</h2><iframe src="${cardAddress}/card"></iframe>
@@ -52,7 +52,8 @@ describe("a purchase", () => {
 	let shop: string;
 	let cardCompany: string;
 	let conversation = 0;
-	const logins: Login[] = [];
+	/** The password of each shop, as the vault keeps it. */
+	const logins = new Map<string, string>();
 	/** While set, Proton Pass hasn't answered yet. */
 	let reading: Promise<void> | undefined;
 	const servers: ReturnType<typeof createServer>[] = [];
@@ -61,7 +62,7 @@ describe("a purchase", () => {
 	const evaluate = async (script: string) => (await human({ action: "evaluate", script })).result;
 	const read = async () => String((await agent({ action: "read" })).result);
 	/** Presses what the person sees now. */
-	const press = async (action: "allow" | "refuse" | "checked" | "paid" | "stop") =>
+	const press = async (action: "allow" | "refuse" | "checked" | "give_back" | "paid" | "stop") =>
 		human({ action, id: (await stage())?.id ?? "" });
 	const sendCard = async (to = new URL(cardCompany).host) => human({ ...card, id: (await stage())?.id ?? "", to });
 	const stage = async () => (await human({ action: "state" })).state?.checkout;
@@ -98,7 +99,11 @@ describe("a purchase", () => {
 						await reading;
 						return person;
 					},
-					keepLogin: async (login) => void logins.push(login),
+					passwordFor: async (shop) => {
+						const password = logins.get(shop) ?? newPassword();
+						logins.set(shop, password);
+						return password;
+					},
 				},
 				cardCompanies: [new URL(cardCompany).host],
 			},
@@ -124,7 +129,7 @@ describe("a purchase", () => {
 	it("GIVEN an agent asked for details WHEN nobody has answered THEN no box is filled and the pane names the shop and what it asks for", async () => {
 		await agent({ action: "details", boxes });
 		assert.equal(await evaluate("email.value + street.value"), "");
-		const asks = "name, email, street, postcode, a new password";
+		const asks = "name, email, street, postcode, a password for this shop";
 		const { id: _, ...shown } = (await stage())!;
 		assert.deepEqual(shown, { at: "asking", shop: new URL(shop).host, asks });
 	});
@@ -135,9 +140,90 @@ describe("a purchase", () => {
 			await evaluate("[document.querySelector('#name').value, email.value, postcode.value].join()"),
 			"Robin Example,robin@example.com,AB99 9ZZ",
 		);
-		assert.equal(reply.result, "Use my details here. Filled in: name, email, street, postcode, a new password.");
-		const login = { shop, email: person.email, password: await evaluate("password.value") };
-		assert.deepEqual(logins.at(-1), login);
+		assert.equal(
+			reply.result,
+			"Use my details here. Filled in: name, email, street, postcode, a password for this shop.",
+		);
+		assert.equal(await evaluate("password.value"), logins.get(shop));
+	});
+
+	it("GIVEN a form that wants the password twice WHEN the agent names both boxes THEN both get the same", async () => {
+		await filledIn();
+		assert.deepEqual(await evaluate("[password.value, again.value]"), [logins.get(shop), logins.get(shop)]);
+	});
+
+	it("GIVEN a box nobody filled WHEN the agent reads THEN it hears the box's name, and no longer once the person filled it", async () => {
+		await agent({ action: "details", boxes: { ...boxes, newPassword: "#password" } });
+		await press("allow");
+		assert.match(await read(), /^Confirm password \(empty box\)$/m);
+		await evaluate("again.value = password.value");
+		assert.doesNotMatch(await read(), /Confirm password/);
+	});
+
+	for (const [at, handOver] of [
+		["the details are in", false],
+		["the page is theirs to pay", true],
+	] as const)
+		it(`GIVEN ${at} WHEN the person gives the page back THEN basket and form are as they were, and the agent goes on with the choices`, async () => {
+			await filledIn();
+			if (handOver) await agent({ action: "hand_over", reason: "pay" });
+			await evaluate("street.value = '7 Otherway Court'");
+			const starts = browser.starts();
+			const { result } = await press("give_back");
+			assert.match(String(result), /Read it again and go on/);
+			assert.equal((await stage())?.at, "filled");
+			assert.deepEqual(
+				[await evaluate("document.cookie"), await evaluate("email.value"), browser.starts()],
+				["basket=1", person.email, starts],
+			);
+			// What the person typed themselves stays theirs too.
+			await choose("Continue");
+			assert.doesNotMatch(await read(), /otherway/i);
+			await assert.rejects(agent({ action: "screenshot" }), /details are in this page/);
+		});
+
+	it("GIVEN a card in the page WHEN the person gives the page back THEN it stays theirs", async () => {
+		await filledIn();
+		await choose("Continue");
+		await agent({ action: "hand_over", reason: "pay" });
+		await sendCard();
+		await assert.rejects(press("give_back"), /A card was put in here/);
+		// The next page shows it, and has no box for it any more.
+		await evaluate("document.querySelector('iframe').remove()");
+		await assert.rejects(press("give_back"), /A card was put in here/);
+		assert.equal((await stage())?.at, "paying");
+	});
+
+	it("GIVEN a card typed into a box that isn't named as one WHEN the person gives the page back THEN it stays theirs", async () => {
+		await filledIn();
+		await evaluate("county.value = '4242 4242 4242 4242'");
+		await assert.rejects(press("give_back"), /A card was put in here/);
+	});
+
+	it("GIVEN the person typed another street and went on to the next page WHEN they give it back THEN the agent doesn't read it there", async () => {
+		await filledIn();
+		await evaluate("street.value = '7 Otherway Court'; note.value = 'Please leave with the neighbour'");
+		await human({ action: "mouse", event: "down", x: 1, y: 1 });
+		await evaluate(
+			"street.remove(); note.remove(); document.querySelector('h1').textContent = 'To 7 Otherway Court'",
+		);
+		await press("give_back");
+		const text = await read();
+		assert.doesNotMatch(text, /otherway/i);
+		// A note's single words hide nothing.
+		await evaluate("document.querySelector('h1').textContent = 'With the post'");
+		assert.match(await read(), /With the post/);
+	});
+
+	it("GIVEN the shop opened another tab and the person typed there WHEN they give it back THEN the agent doesn't read it there either", async () => {
+		await filledIn();
+		const before = (await human({ action: "state" })).state?.active;
+		await evaluate("void window.open(location.href)");
+		while ((await human({ action: "state" })).state?.active === before) await delay(5);
+		await evaluate("new Promise((done) => setTimeout(done, 300))");
+		await evaluate("street.value = '7 Otherway Court'; document.querySelector('h1').textContent = street.value");
+		await press("give_back");
+		assert.doesNotMatch(await read(), /otherway/i);
 	});
 
 	it("GIVEN the page moved to another address after the agent asked WHEN the person allows it THEN nothing is filled in", async () => {

@@ -49,6 +49,8 @@ async function render() {
 			case "allow":
 				state.checkout = { at: "filled", id: "two", shop: "shop.example" };
 				return { result: "Filled in" };
+			case "give_back":
+				return { result: "Go on" };
 			case "pause":
 				state.control = "paused";
 				break;
@@ -680,6 +682,20 @@ it("GIVEN an agent asks for details WHEN the person lets them in THEN the shop a
 	await click("Use them here");
 	await page.screen.findByText(/Your details are in/);
 	assert.deepEqual([commands, told], [[{ action: "allow", id: "one" }], ["Filled in"]]);
+});
+
+it("GIVEN a page with the details in WHEN the person gives it back THEN the agent is told, and what empties the basket says so", async () => {
+	const { commands, told, state } = await render();
+	for (const [id, checkout] of [
+		["two", { at: "filled", id: "two", shop: "shop.example" }],
+		["three", { at: "paying", id: "three", shop: "shop.example" }],
+	] as const) {
+		state.checkout = checkout;
+		await page.screen.findByRole("button", { name: "Stop and empty the basket" });
+		await click("Give it back to Pi");
+		await waitFor(() => assert.deepEqual(commands.splice(0), [{ action: "give_back", id }]));
+	}
+	assert.equal(told.length, 2);
 });
 
 it("GIVEN it is the person's turn to pay WHEN they put in their card THEN a password manager knows the boxes, and the card goes to the page and not to the agent", async () => {

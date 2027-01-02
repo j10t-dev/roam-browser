@@ -31,16 +31,32 @@ export function findChoices(names: typeof namesOf): Found[] {
 	const pressed =
 		'button, a[href], input:is([type="submit"], [type="button"], [type="image"], [type="radio"], [type="checkbox"]), [role="button"], [role="radio"], [role="checkbox"]';
 	const told = 'h1, h2, h3, legend, [role="alert"], [aria-invalid="true"]';
-	return [...document.querySelectorAll<HTMLElement>(`${pressed}, ${told}`)]
+	const box =
+		'input:is(:not([type]), [type="text"], [type="email"], [type="tel"], [type="password"]), textarea, select';
+	const own = (element: HTMLElement) => element as HTMLInputElement;
+	return [...document.querySelectorAll<HTMLElement>(`${pressed}, ${told}, ${box}`)]
 		.filter((element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: false }))
 		.map((element) => {
-			const { type, checked } = element as HTMLInputElement;
+			const { type, checked } = own(element);
 			const picked = type === "radio" || type === "checkbox";
 			const press = element.matches("a") ? "link" : picked ? `${type}${checked ? ", chosen" : ""}` : "button";
 			const kind = element.matches(pressed) ? press : "text";
 			const all = names(element);
-			const refused = element.matches('input[aria-invalid="true"]');
-			const text = refused ? `Not accepted: ${element.getAttribute("name") ?? ""}` : (all[0] ?? "").slice(0, 160);
+			if (element.matches('input[aria-invalid="true"]'))
+				return { element, kind, text: `Not accepted: ${element.getAttribute("name") ?? ""}`, names: all };
+			if (element.matches(box)) {
+				// What stands in a box is never told, only that one is empty.
+				const label = own(element).labels?.[0]?.innerText || element.getAttribute("aria-label");
+				const name = label || element.getAttribute("placeholder") || element.getAttribute("name") || "no name";
+				const empty = own(element).value === "" && !own(element).disabled;
+				return {
+					element,
+					kind: "empty box",
+					text: empty ? name.replace(/\s+/g, " ").slice(0, 160) : "",
+					names: [],
+				};
+			}
+			const text = (all[0] ?? "").slice(0, 160);
 			return { element, kind, text, names: all };
 		})
 		.filter(({ text }) => text !== "");

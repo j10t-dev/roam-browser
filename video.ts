@@ -138,10 +138,14 @@ const CAPTURER = `(() => {
 				}
 			} catch {
 				// A frame that can't be encoded is left out; the next one starts with a key frame.
+				try { encoder?.close(); } catch {}
 				encoder = undefined;
 			}
 			value.close();
 		}
+		clearTimeout(capture.still);
+		// Left to the garbage collector, each pair stays for minutes: over 100 MB for every tab that was shown.
+		for (const old of [encoder, sharp]) try { old?.close(); } catch {}
 		if (!capture.over) send("x");
 	};
 })()`;
@@ -178,6 +182,9 @@ export class Capturer {
 		this.opened ??= (async () => {
 			const page = await this.context.newPage();
 			this.page = page;
+			page.once("crash", () => {
+				if (this.page === page) this.startOver();
+			});
 			await page.route(`${ORIGIN}/**`, (route) =>
 				route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Pi capture</title>" }),
 			);
@@ -273,7 +280,7 @@ export class Capturer {
 		throw new Error("another page in this browser hangs. It has to answer or be closed first.");
 	}
 
-	/** A start that hangs holds up every later one in its page. The page goes, and the captures in it have ended. */
+	/** The page hangs or crashed, and so would every later start in it. It goes, and the captures in it have ended. */
 	private startOver() {
 		const page = this.page;
 		this.page = undefined;

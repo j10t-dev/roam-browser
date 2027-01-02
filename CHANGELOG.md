@@ -1,3 +1,20 @@
+## [0.3.2]
+
+### Added
+
+- **Give it back to Pi**, once your details are in a shop's page and while it is yours to pay: basket and form stay as they are. The button that ends a purchase says that it empties the basket.
+- An agent hears which boxes of a shop's form are still empty.
+
+### Changed
+
+- A password goes into every password box an agent names, also the one that repeats it. A shop that has a login in the vault gets that password again, not a second login.
+- The browsers let Roam go first where the processor is short. The one for shopping may use 2.2 GB of memory, the shared one 1.3 GB: install the service files in `deployment/` anew.
+
+### Fixed
+
+- The live picture no longer keeps over 100 MB for every tab that was shown. The browser for shopping ran out of memory from it.
+- A picture whose page ran out of memory starts again by itself. It stood still before.
+
 ## [0.3.1]
 
 ### Changed

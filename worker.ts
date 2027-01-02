@@ -61,11 +61,11 @@ const descriptions: Record<Tool, string> = {
 
 const checkoutDescriptions: Record<CheckoutTool, string> = {
 	details:
-		"Ask the person to let their details into the shop's boxes on the active page: a Playwright selector for each box that is there. You never see the details. End your turn after it: their answer comes as a message. Then read lists only the page's choices.",
+		"Ask the person to let their details into the shop's boxes on the active page: a Playwright selector for each box that is there. You never see the details. `newPassword` makes the account's password and saves the login in the person's Proton Pass vault Shopping, or takes the one saved there for this shop: you need no other tool for it. Its selector must match every password box, also the one that repeats it. End your turn after it: their answer comes as a message, and says what wasn't filled in. Then read lists only the page's choices and its empty boxes.",
 	choose:
 		"Press a choice by its number from read, once the person's details are in the page. What buys isn't numbered.",
 	hand_over:
-		"Give the page to the person: `pay` at the card page, `check` where a shop wants to know that you aren't a robot. End your turn after it: a message says when they are done.",
+		"Give the page to the person: `pay` at the card page, `check` where a shop wants to know that you aren't a robot. End your turn after it: a message says when they are done. Where a box is still empty or not accepted, name it to the person and end your turn: they fill it in the browser pane and press Give it back to Pi.",
 };
 
 const output: Partial<Record<Tool, Schema>> = {

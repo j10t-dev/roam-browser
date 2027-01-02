@@ -44,9 +44,11 @@ The third file makes the folder downloads pass through. It names Roam's account 
 Where **Checkout tools** are on, agents can shop up to the card. They are off everywhere at first. A conversation there works in a second browser, which starts empty and is thrown away after each purchase.
 
 1. The agent fills the basket, goes to the checkout and asks for the person's details, naming the boxes.
-2. In the pane the person presses **Use them here**. Code fills in the boxes from Proton Pass. The agent hears only which boxes were filled, and for a new account the login is saved in Proton Pass.
-3. From then on the agent gets a numbered list of the page's buttons and choices in place of the page, without the details. What buys has no number.
-4. At the card page it hands over. The person puts their card into the pane, where their own password manager can fill it in, and it goes into the shop's boxes. Then they press the shop's own button, and **I've paid** or **Stop, don't buy**.
+2. In the pane the person presses **Use them here**. Code fills in the boxes from Proton Pass. The agent hears only which boxes were filled. For a new account it makes a password and saves the login in Proton Pass, and uses that one again the next time.
+3. From then on the agent gets a numbered list of the page's buttons and choices in place of the page, without the details, and the names of boxes that are still empty. What buys has no number.
+4. At the card page it hands over. The person puts their card into the pane, where their own password manager can fill it in, and it goes into the shop's boxes. Then they press the shop's own button, and **I've paid**.
+
+Once the details are in, the person can change the page's boxes themselves and press **Give it back to Pi**: basket and form stay as they are, and the agent goes on with the choices. What they typed is hidden from the agent like the details. Once a card was put in, the page stays theirs. **I've paid** and **Stop and empty the basket** throw the browser away.
 
 **Set up**, on Roam's own machine:
 

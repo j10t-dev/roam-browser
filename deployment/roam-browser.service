@@ -22,9 +22,11 @@ StateDirectory=roam-browser
 StateDirectoryMode=0700
 Restart=always
 RestartSec=3
-MemoryMax=2G
+MemoryMax=1300M
 MemorySwapMax=0
 OOMPolicy=continue
+# Roam goes first.
+CPUWeight=20
 
 [Install]
 WantedBy=multi-user.target

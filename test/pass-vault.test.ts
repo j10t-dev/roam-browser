@@ -20,8 +20,10 @@ if (args[0] === "login") {
 	fs.writeFileSync(session, ""); process.exit(0);
 }
 if (!fs.existsSync(session) || !env.PROTON_PASS_AGENT_REASON || at("--vault-name") !== "Shopping") process.exit(1);
-if (args[1] === "list") console.log(fs.readFileSync("${root}/list.json", "utf8"));
-if (args[1] === "view") console.log(JSON.stringify({ item: { id: at("--item-id"), content: { title: "Me", content: { Identity: { full_name: "Robin Example", email: "robin@example.com", phone_number: "07700900123", street_address: "12 Madeup Lane", zip_or_postal_code: "AB99 9ZZ", city: "Testford", state_or_province: "Kent" } } } } }));
+if (args[1] === "list") console.log(fs.readFileSync(at("--filter-type") === "login" ? "${root}/logins.json" : "${root}/list.json", "utf8"));
+if (args[1] === "view" && at("--field") === "password") console.log("password of " + at("--item-id"));
+else if (args[1] === "view" && at("--field") === "email") console.log(at("--item-id") === "former" ? "old@example.com" : "robin@example.com");
+else if (args[1] === "view") console.log(JSON.stringify({ item: { id: at("--item-id"), content: { title: "Me", content: { Identity: { full_name: "Robin Example", email: "robin@example.com", phone_number: "07700900123", street_address: "12 Madeup Lane", zip_or_postal_code: "AB99 9ZZ", city: "Testford", state_or_province: "Kent" } } } } }));
 if (args[1] === "create") fs.writeFileSync("${root}/created.json", fs.readFileSync(0));
 `;
 
@@ -37,7 +39,9 @@ describe("the vault Shopping", () => {
 	after(() => rm(root, { recursive: true, force: true }));
 	beforeEach(async () => {
 		await rm(join(root, "session"), { recursive: true, force: true });
+		await rm(join(root, "created.json"), { force: true });
 		await writeFile(join(root, "key"), `${KEY}\n`);
+		await writeFile(join(root, "logins.json"), '{"items":[]}');
 		await writeFile(join(root, "list.json"), JSON.stringify({ items: [{ id: "one", title: "Me" }], folders: [] }));
 	});
 
@@ -55,13 +59,26 @@ describe("the vault Shopping", () => {
 		});
 	});
 
-	it("GIVEN a new login WHEN it is saved THEN it lies in the vault, and its password was in no program's arguments", async () => {
-		await vault.keepLogin({ shop: "https://shop.example", email: "robin@example.com", password: "made-up-secret" });
+	it("GIVEN a shop without a login WHEN a password is asked for THEN a new one lies in the vault, and was in no program's arguments", async () => {
+		const password = await vault.passwordFor("https://shop.example", "robin@example.com");
 		const saved = JSON.parse(await readFile(join(root, "created.json"), "utf8"));
 		const email = "robin@example.com";
 		const urls = ["https://shop.example"];
-		assert.deepEqual(saved, { title: "shop.example", username: email, email, password: "made-up-secret", urls });
-		assert.doesNotMatch(await readFile(join(root, "calls"), "utf8"), /made-up-secret|pst_/);
+		assert.deepEqual(saved, { title: "shop.example", username: email, email, password, urls });
+		const calls = await readFile(join(root, "calls"), "utf8");
+		assert.ok(!calls.includes(password) && !calls.includes("pst_"));
+	});
+
+	it("GIVEN a shop with a login in the vault WHEN a password is asked for THEN it is that one, and no second login is saved", async () => {
+		const items = [
+			{ id: "other", title: "other.example" },
+			{ id: "former", title: "shop.example" },
+			{ id: "newest", title: "shop.example" },
+			{ id: "older", title: "shop.example" },
+		];
+		await writeFile(join(root, "logins.json"), JSON.stringify({ items }));
+		assert.equal(await vault.passwordFor("https://shop.example", "robin@example.com"), "password of newest");
+		await assert.rejects(readFile(join(root, "created.json")), { code: "ENOENT" });
 	});
 
 	for (const [given, prepare, error] of [

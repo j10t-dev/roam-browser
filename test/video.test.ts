@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Capturer, TabVideo } from "../video.ts";
+import type { BrowserContext } from "playwright";
+import { connectSharedBrowser } from "../shared-browser.ts";
+import { Capturer, ORIGIN, TabVideo } from "../video.ts";
+import { startBrowser } from "./ordinary-browser.ts";
 
 test("a capture that a page load got in the way of starts again at the next poll; another failure waits", async () => {
 	let error = "page.evaluate: Execution context was destroyed, most likely because of a navigation";
@@ -38,7 +44,7 @@ test("GIVEN a capture that hangs as it starts WHEN the next one starts THEN it h
 	const context = {
 		newPage: async () => {
 			pages++;
-			return { route: nothing, goto: nothing, bringToFront: nothing, close: nothing };
+			return { once: () => {}, route: nothing, goto: nothing, bringToFront: nothing, close: nothing };
 		},
 		newCDPSession: async () => ({
 			on: () => {},
@@ -72,7 +78,7 @@ function browserStandIn(titles: () => string[] = () => []) {
 	const nothing = async () => {};
 	const started: string[] = [];
 	const context = {
-		newPage: async () => ({ route: nothing, goto: nothing, bringToFront: nothing, close: nothing }),
+		newPage: async () => ({ once: () => {}, route: nothing, goto: nothing, bringToFront: nothing, close: nothing }),
 		newCDPSession: async () => ({
 			on: () => {},
 			send: async (_: string, { expression = "" } = {}) => {
@@ -129,3 +135,77 @@ test("GIVEN a page that hangs with the title of the one to capture WHEN another 
 	);
 	assert.deepEqual(started, []);
 });
+
+describe("in a real browser", () => {
+	let folder: string;
+	let browser: Awaited<ReturnType<typeof startBrowser>>;
+	let context: BrowserContext;
+
+	before(async () => {
+		folder = await mkdtemp(join(tmpdir(), "pi-roam-video-"));
+		browser = await startBrowser(join(folder, "profile"));
+		context = await connectSharedBrowser(browser.address, join(folder, "downloads"));
+		await context.addInitScript(() => {
+			const open = new Set<VideoEncoder>();
+			globalThis.VideoEncoder = class extends VideoEncoder {
+				constructor(init: VideoEncoderInit) {
+					super(init);
+					open.add(this);
+				}
+				override close() {
+					super.close();
+					open.delete(this);
+				}
+			};
+			Object.assign(globalThis, { openEncoders: () => open.size });
+		});
+	});
+	after(async () => {
+		await context.close();
+		await browser.end();
+		await rm(folder, { recursive: true, force: true, maxRetries: 10 });
+	});
+
+	/** Captures a page of its own as `id`, and answers once its picture came. */
+	async function shown(id: string) {
+		const capturer = new Capturer(context);
+		const told: string[] = [];
+		await capturer.start(
+			id,
+			1,
+			await context.newPage(),
+			() => true,
+			(message) => told.push(message.slice(0, 3)),
+		);
+		await until(() => told.includes("1|k"));
+		const page = context.pages().findLast((page) => page.url().startsWith(ORIGIN))!;
+		return { capturer, told, page };
+	}
+
+	test("GIVEN a tab's picture WHEN nobody watches it any more THEN its encoders are closed, not left to the garbage collector", async () => {
+		const { capturer, page } = await shown("watched");
+		const open = () => page.evaluate(() => (globalThis as unknown as { openEncoders(): number }).openEncoders());
+		assert.equal(await open(), 2);
+		capturer.stop("watched");
+		await until(async () => (await open()) === 0);
+		await page.close();
+	});
+
+	test("GIVEN a tab's picture WHEN the page that makes it crashes THEN the tab is told, so that its picture starts again", async () => {
+		const { told } = await shown("crashing");
+		// As the kernel does to a page that takes too much memory.
+		const session = await context.browser()!.newBrowserCDPSession();
+		const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+		for (const { type, id } of processInfo) if (type === "renderer") process.kill(id, "SIGKILL");
+		await until(() => told.includes("1|x"));
+	});
+});
+
+/** Waits until `done`, for five seconds at most. */
+async function until(done: () => boolean | Promise<boolean>) {
+	const end = performance.now() + 5000;
+	while (!(await done())) {
+		assert.ok(performance.now() < end, "it didn't happen within five seconds");
+		await delay(25);
+	}
+}

@@ -122,7 +122,7 @@ export const Command = union([
 	obj({ action: lit("choose"), ...parameters.choose }),
 	obj({ action: lit("hand_over"), ...parameters.hand_over }),
 	// Only a person's, in a checkout. `id` says what was on their screen.
-	obj({ action: oneOf("allow", "refuse", "checked", "paid", "stop"), id: str({ max: 64 }) }),
+	obj({ action: oneOf("allow", "refuse", "checked", "give_back", "paid", "stop"), id: str({ max: 64 }) }),
 	obj({
 		action: lit("card"),
 		id: str({ max: 64 }),
