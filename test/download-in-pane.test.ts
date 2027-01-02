@@ -6,12 +6,13 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { DESKTOP, type OpenedPage, openPage, owner } from "@earendil-works/pi-roam/v1/testing";
-import { startBrowser } from "./ordinary-browser.ts";
+import { leftIn, startBrowser } from "./ordinary-browser.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
 const LIST = '[aria-label="Downloads"]';
@@ -76,6 +77,9 @@ it("GIVEN the pane beside a chat WHEN a person clicks a model in it THEN the fil
 	await page.enter();
 	await page.wait(`document.querySelector('[aria-label="Close Finger splint"]') !== null`);
 	await page.wait(`document.querySelector('${PICTURE}') !== null`);
+	// The page takes the pane's size a moment after it is shown. A click before that lands beside the page.
+	await page.wait(`!document.querySelector('[aria-label="Responsive mode"]').textContent.includes("1280 × 800")`);
+	await delay(1000);
 	async function clickAt(down: number) {
 		const { x, y, width, height } = await page.box(PICTURE);
 		const at = { x: x + width / 2, y: y + height * down, button: "left", clickCount: 1 };
@@ -97,5 +101,5 @@ it("GIVEN the pane beside a chat WHEN a person clicks a model in it THEN the fil
 	assert.match(await page.text(LIST), /viewer\.exe.*Not saved\. viewer\.exe is not a model/s);
 	if (process.env.PI_ROAM_SHOTS) await page.screenshot(join(process.env.PI_ROAM_SHOTS, "download-in-pane.png"));
 	assert.deepEqual(await readdir(join(folder, "downloads")), ["splint.stl"]);
-	assert.deepEqual(await readdir(passing), []);
+	assert.deepEqual(await leftIn(passing), []);
 });

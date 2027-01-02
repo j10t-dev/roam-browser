@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { Downloads, type DownloadsOptions } from "../downloads.ts";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, DownloadRow } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
-import { startBrowser } from "./ordinary-browser.ts";
+import { leftIn, startBrowser } from "./ordinary-browser.ts";
 import { zipOf } from "./zip-of.ts";
 
 // One browser and one engine for the file: each case is a conversation of its own.
@@ -123,7 +123,7 @@ const withoutId = (rows: readonly DownloadRow[]) => rows.map(({ id: _, ...row })
 
 it("GIVEN files an earlier run left WHEN the browser is connected to THEN they are removed", async () => {
 	await conversation("earlier");
-	assert.deepEqual(await readdir(folder), []);
+	assert.deepEqual(await leftIn(folder), []);
 });
 
 it("GIVEN a click on a file WHEN it has come THEN it is saved for that conversation and the browser's copy is gone", async () => {
@@ -134,7 +134,7 @@ it("GIVEN a click on a file WHEN it has come THEN it is saved for that conversat
 		{ name: "part.stl", state: "saved", size: 10, path: "/work/downloads/part.stl", machine: "laptop" },
 	]);
 	assert.deepEqual(saved.splice(0), [{ conversation: "one", name: "part.stl", text: "solid part" }]);
-	assert.deepEqual(await readdir(folder), []);
+	assert.deepEqual(await leftIn(folder), []);
 	assert.deepEqual(await downloads(), []);
 });
 
@@ -181,7 +181,7 @@ for (const [what, file, why] of [
 		assert(row?.state === "failed");
 		assert.match(row.why, why);
 		assert.deepEqual(saved, []);
-		assert.deepEqual(await readdir(folder), []);
+		assert.deepEqual(await leftIn(folder), []);
 	});
 
 it("GIVEN the session's machine can't be reached WHEN a file has come THEN the row says so and no copy stays", async () => {
@@ -201,8 +201,7 @@ it("GIVEN a page that starts one download after another WHEN there were 30 in an
 	saved.length = 0;
 	assert(last?.state === "failed");
 	assert.match(last.why, /30 downloads in the last hour/);
-	for (let i = 0; i < 40 && (await readdir(folder)).length > 0; i++) await delay(50);
-	assert.deepEqual(await readdir(folder), []);
+	assert.deepEqual(await leftIn(folder), []);
 });
 
 // Last in the file: it ends the engine.

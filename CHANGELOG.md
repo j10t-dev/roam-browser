@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A page that couldn't be shown because its video hung at the start stayed that way. It is tried again in a way that can work.
 - A page in the browser could reach the address the browser is controlled through by writing it in another form (IPv6). Install `deployment/roam-browser-policy.json` again.
 
 ## [0.2.0]

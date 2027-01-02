@@ -148,12 +148,15 @@ const CAPTURER = `(() => {
 /** One context's capturer page, made at the first capture. */
 export class Capturer {
 	private opened?: Promise<CDPSession>;
-	private readonly handlers = new Map<string, (payload: string) => void>();
+	private readonly handlers = new Map<string, { generation: number; take: (payload: string) => void }>();
 	private readonly context: BrowserContext;
+	private readonly startMs: number;
 	private page?: Page;
 
-	constructor(context: BrowserContext) {
+	/** `startMs`: how long a capture may take to start. */
+	constructor(context: BrowserContext, startMs = 8000) {
 		this.context = context;
+		this.startMs = startMs;
 	}
 
 	private open(): Promise<CDPSession> {
@@ -168,7 +171,7 @@ export class Capturer {
 			session.on("Runtime.bindingCalled", ({ name, payload }) => {
 				if (name !== BINDING) return;
 				const bar = payload.indexOf("|");
-				this.handlers.get(payload.slice(0, bar))?.(payload.slice(bar + 1));
+				this.handlers.get(payload.slice(0, bar))?.take(payload.slice(bar + 1));
 			});
 			await session.send("Runtime.enable");
 			await session.send("Runtime.addBinding", { name: BINDING });
@@ -196,7 +199,7 @@ export class Capturer {
 	}
 
 	private async startNow(id: string, generation: number, target: Page, handler: (payload: string) => void) {
-		this.handlers.set(id, handler);
+		this.handlers.set(id, { generation, take: handler });
 		const session = await this.open();
 		// Chrome picks the tab whose title has the marker, for as long as it takes to start.
 		const marker = `${MARKER} ${id}`;
@@ -213,7 +216,10 @@ export class Capturer {
 				awaitPromise: true,
 				userGesture: true,
 			});
-			if (!(await within(started, 8000))) throw new Error("the capture did not start");
+			if (!(await within(started, this.startMs))) {
+				this.startOver();
+				throw new Error("the capture did not start");
+			}
 		} finally {
 			await target.bringToFront().catch(() => {});
 			await target
@@ -225,6 +231,15 @@ export class Capturer {
 				)
 				.catch(() => {});
 		}
+	}
+
+	/** A start that hangs holds up every later one in its page. The page goes, and the captures in it have ended. */
+	private startOver() {
+		const page = this.page;
+		this.page = undefined;
+		this.opened = undefined;
+		void page?.close().catch(() => {});
+		for (const { generation, take } of this.handlers.values()) take(`${generation}|x`);
 	}
 
 	stop(id: string) {

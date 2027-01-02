@@ -254,7 +254,9 @@ test("a person's copy and cut answer what the page copied, and only that", async
 	await show("<div></div>", `${shadow}.innerHTML = '<iframe srcdoc="<textarea>framed</textarea>">'`);
 	await evaluate(`new Promise((done) => {
 		const frame = document.querySelector('div').shadowRoot.querySelector('iframe');
-		frame.onload = () => { frame.contentDocument.querySelector('textarea').select(); done(); };
+		const select = () => { frame.contentDocument.querySelector('textarea').select(); done(); };
+		// It may have loaded already.
+		if (frame.contentDocument.querySelector('textarea')) select(); else frame.onload = select;
 	})`);
 	assert.equal(await press("Command+c"), "framed");
 });
@@ -803,7 +805,8 @@ test("GIVEN an open tab WHEN the browser ends under a watched pane THEN the tab 
 });
 
 test("GIVEN two conversations WHEN one leaves its tabs unused THEN only its tabs close", async (t) => {
-	const { url, run, state } = await fixture(t, 2500);
+	// Long enough that a busy computer opens both before the first counts as unused.
+	const { url, run, state } = await fixture(t, 8000);
 	const other = { conversation: "other" };
 	await run({ action: "navigate", url });
 	await run({ action: "navigate", url }, other);

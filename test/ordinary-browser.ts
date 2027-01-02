@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
@@ -49,6 +50,7 @@ export async function startAnew(root: string) {
 			await current.ended;
 			if (over) return;
 			current = await startBrowser(join(root, `shop-${++count}`), port);
+			if (over) return current.end();
 		}
 	};
 	const kept = keep();
@@ -61,4 +63,15 @@ export async function startAnew(root: string) {
 			await kept;
 		},
 	};
+}
+
+/** What is left in `folder` once the browser had time to remove what it gave up: a row says so a moment earlier. */
+export async function leftIn(folder: string): Promise<string[]> {
+	const end = Date.now() + 10_000;
+	let left = await readdir(folder);
+	while (left.length > 0 && Date.now() < end) {
+		await delay(50);
+		left = await readdir(folder);
+	}
+	return left;
 }
