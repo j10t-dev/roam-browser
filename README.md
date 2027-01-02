@@ -56,7 +56,7 @@ sudo install -m 644 deployment/roam-browser-policy.json /etc/chromium/policies/m
 sudo systemctl daemon-reload && sudo systemctl enable --now roam-shop-browser.socket
 ```
 
-Roam's account needs Proton's `pass-cli` in `~/.local/bin`. Then, on the computer where you are signed in to `pass-cli`, run `deployment/connect-shopping-vault`. It makes a vault called Shopping, asks you to put your address into it, and gives Roam a key that opens this vault only. The key runs for a year. Run it again for a new one.
+Roam's account needs Proton's `pass-cli` in `~/.local/bin`. Then, on the computer where you are signed in to `pass-cli`, run `ROAM_HOST=me@machine deployment/connect-shopping-vault`, with how you reach Roam's own machine by ssh. It makes a vault called Shopping, asks you to put your address into it, and gives Roam a key that opens this vault only. The key runs for a year. Run it again for a new one.
 
 ## Limits
 
@@ -64,6 +64,8 @@ Roam's account needs Proton's `pass-cli` in `~/.local/bin`. Then, on the compute
 - **The details are taken out of what the agent reads by comparing words,** whatever their spacing and capitals. A shop that writes them backwards gets past it.
 - **One purchase at a time.** Another conversation has to wait until the person has paid or stopped.
 - **Some shops forbid agents,** such as eBay, and Amazon has terms for them. Others may ask for a robot check: the agent hands that over too.
+- **A card goes only to the shop itself or to a card company the plugin knows** (`card-boxes.ts`). For any other, the person types it into the page.
+- **What buys is known by the names of buttons.** A shop that names its buy button "Continue" gets past it, though without the card.
 - **Card boxes that ask for month and year apart aren't found.** The person types into the page then.
 - **A login is saved before the account is made.** If the person stops after that, it stays in the vault.
 

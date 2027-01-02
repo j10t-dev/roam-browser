@@ -90,7 +90,13 @@ describe("a purchase", () => {
 				save: () => assert.fail(),
 			},
 			buysWith: {
-				details: { read: async () => (await reading, person), keepLogin: async (login) => void logins.push(login) },
+				details: {
+					read: async () => {
+						await reading;
+						return person;
+					},
+					keepLogin: async (login) => void logins.push(login),
+				},
 				cardCompanies: [new URL(cardCompany).host],
 			},
 		});
@@ -265,7 +271,7 @@ describe("a purchase", () => {
 	it("GIVEN card boxes of somebody else on the page WHEN the person pays THEN the card isn't asked for, nor typed there", async () => {
 		await filledIn();
 		await evaluate(
-			"document.querySelector('iframe').src = `${location.origin.replace('127.0.0.1', 'localhost')}/`; next.hidden = false",
+			"document.querySelector('iframe').src = location.origin.replace('127.0.0.1', 'localhost'); next.hidden = false",
 		);
 		await evaluate("new Promise((done) => setTimeout(done, 300))");
 		await agent({ action: "hand_over", reason: "pay" });
@@ -329,7 +335,7 @@ describe("a purchase", () => {
 		await filledIn();
 		const text = await read();
 		await evaluate(
-			"document.body.insertAdjacentHTML('beforeend', `<div title='${street.value}' style='position:fixed;inset:0;z-index:9'>${street.value}</div>`)",
+			"const cover = document.body.appendChild(document.createElement('div')); cover.title = cover.textContent = street.value; cover.style = 'position:fixed;inset:0;z-index:9'",
 		);
 		const choice = Number(/^(\d+)\. Continue/m.exec(text)?.[1]);
 		await assert.rejects(agent({ action: "choose", choice }), {

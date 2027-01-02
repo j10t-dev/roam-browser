@@ -60,7 +60,7 @@ describe("the command that connects the vault Shopping", () => {
 	const pass = () => JSON.parse(readFileSync(join(root, "pass.json"), "utf8"));
 	const keyFile = () => join(root, "home/.config/roam-shopping/key");
 	const connect = () => {
-		const env = { PATH: `${root}/bin:${process.env.PATH}`, HOME: root };
+		const env = { PATH: `${root}/bin:${process.env.PATH}`, HOME: root, ROAM_HOST: "roam-machine" };
 		const { status, stdout, stderr } = spawnSync(script, { env, encoding: "utf8", timeout: 30_000 });
 		return { status, said: stdout + stderr };
 	};

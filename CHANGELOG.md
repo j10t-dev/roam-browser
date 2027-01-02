@@ -4,6 +4,10 @@
 
 - Agents can shop up to the card, in a browser of their own that is thrown away after each purchase. They never see the person's details, which come from Proton Pass, and never buy: the person puts in their card and presses the shop's button. Off everywhere until Checkout tools are switched on.
 
+### Fixed
+
+- A page in the browser could reach the address the browser is controlled through by writing it in another form (IPv6). Install `deployment/roam-browser-policy.json` again.
+
 ## [0.2.0]
 
 ### Added

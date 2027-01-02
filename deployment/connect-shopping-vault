@@ -5,7 +5,7 @@ set -euo pipefail
 
 VAULT=Shopping
 AGENT=roam-shopping
-ROAM_HOST=${ROAM_HOST:-admin@pihost}
+ROAM_HOST=${ROAM_HOST:?must say how to reach the machine Roam runs on by ssh, as in me@machine. That account needs sudo there}
 HERE=$(dirname "$(readlink -f "$0")")
 
 say() { printf '\n%s\n' "$*"; }
