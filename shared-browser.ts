@@ -1,7 +1,7 @@
 // The browser everyone shares: an ordinary Chromium with a window, which Roam's own machine starts and keeps running
 // (deployment/). This plugin only connects to it. It never starts, configures or ends it.
 
-import { type BrowserContext, chromium, type Page } from "playwright";
+import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 
 /** Where the shared browser listens, on Roam's own machine only. */
 export const SHARED_BROWSER_ADDRESS = "http://127.0.0.1:9222";
@@ -40,6 +40,46 @@ export async function connectSharedBrowser(
 		await browser.close();
 	};
 	return context;
+}
+
+/** Where the browser for buying listens. Its machine starts it at the first connection, with an empty profile. */
+export const SHOP_BROWSER_ADDRESS = "http://127.0.0.1:9223";
+
+/**
+ * Connects to the browser for buying, and never to one that was used before: that one is ended, and its machine starts an
+ * empty one. Closing the context ends the browser too.
+ */
+export async function connectShopBrowser(
+	address: string,
+	downloadsFolder = SHARED_DOWNLOADS_FOLDER,
+): Promise<BrowserContext> {
+	for (let attempt = 0; attempt < 30; attempt++) {
+		const browser = await chromium
+			.connectOverCDP(address, { timeout: 20_000, artifactsDir: downloadsFolder })
+			.catch(() => undefined);
+		const used = browser && (await wasUsed(browser.contexts()[0]));
+		if (browser && !used) {
+			await browser.close();
+			const context = await connectSharedBrowser(address, downloadsFolder);
+			context.close = () => endBrowser(context.browser());
+			return context;
+		}
+		await endBrowser(browser);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	throw new Error("The browser for buying doesn't start. It has to run on Roam's own machine.");
+}
+
+async function wasUsed(context: BrowserContext | undefined): Promise<boolean> {
+	if (!context) return true;
+	return context.pages().some((page) => page.url() !== "about:blank") || (await context.cookies()).length > 0;
+}
+
+async function endBrowser(browser: Browser | null | undefined) {
+	if (!browser) return;
+	const session = await browser.newBrowserCDPSession();
+	await session.send("Browser.close").catch(() => {}); // it may be gone before it answers
+	await browser.close().catch(() => {});
 }
 
 /** Opens a blank page in a window of its own, so that its size is no other page's. */

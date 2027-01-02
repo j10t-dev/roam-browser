@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { madeUpPerson } from "../details.ts";
+import { chromium } from "playwright";
+import type { Login } from "../details.ts";
 import { BrowserEngine } from "../engine.ts";
 import type { Command } from "../protocol.ts";
-import { connectSharedBrowser } from "../shared-browser.ts";
-import { startBrowser } from "./ordinary-browser.ts";
+import { connectShopBrowser } from "../shared-browser.ts";
+import { startAnew } from "./ordinary-browser.ts";
 
 const person = {
 	firstName: "Robin",
@@ -44,11 +45,12 @@ const shopPage = (cardAddress: string) => `<!doctype html><title>Shop</title>
 
 describe("a purchase", () => {
 	let root: string;
-	let browser: Awaited<ReturnType<typeof startBrowser>>;
+	let browser: Awaited<ReturnType<typeof startAnew>>;
 	let engine: BrowserEngine;
 	let shop: string;
 	let cardCompany: string;
 	let conversation = 0;
+	const logins: Login[] = [];
 	const servers: ReturnType<typeof createServer>[] = [];
 	const agent = (command: Command) => engine.run({ conversation: `c${conversation}`, agent: true }, command);
 	const human = (command: Command) => engine.run({ conversation: `c${conversation}`, agent: false }, command);
@@ -70,19 +72,18 @@ describe("a purchase", () => {
 
 	before(async () => {
 		root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
-		await writeFile(join(root, "made-up-details.json"), JSON.stringify(person));
-		browser = await startBrowser(join(root, "profile"));
+		browser = await startAnew(root);
 		cardCompany = await serve(() => cardBoxes);
 		shop = await serve(() => shopPage(cardCompany));
 		engine = new BrowserEngine({
-			connect: () => connectSharedBrowser(browser.address, join(root, "downloads")),
+			connect: () => connectShopBrowser(browser.address, join(root, "downloads")),
 			tabsFile: join(root, "tabs.json"),
 			downloads: {
 				folder: join(root, "downloads"),
 				listFile: join(root, "downloads.json"),
 				save: () => assert.fail(),
 			},
-			details: madeUpPerson(root),
+			buysWith: { read: async () => person, keepLogin: async (login) => void logins.push(login) },
 		});
 	});
 	after(async () => {
@@ -92,6 +93,8 @@ describe("a purchase", () => {
 		await rm(root, { recursive: true, force: true, maxRetries: 10 });
 	});
 	beforeEach(async () => {
+		// The chat before gives the browser back.
+		if (await stage()) await human({ action: "stop" });
 		conversation++;
 		await agent({ action: "navigate", url: shop });
 	});
@@ -114,8 +117,8 @@ describe("a purchase", () => {
 			"Robin Example,robin@example.com,AB99 9ZZ",
 		);
 		assert.equal(reply.result, "Use my details here. Filled in: name, email, street, postcode, a new password.");
-		const kept = JSON.parse((await readFile(join(root, "made-up-logins.jsonl"), "utf8")).trim().split("\n").at(-1)!);
-		assert.equal(kept.password, await evaluate("password.value"));
+		const login = { shop, email: person.email, password: await evaluate("password.value") };
+		assert.deepEqual(logins.at(-1), login);
 	});
 
 	it("GIVEN the page moved to another address after the agent asked WHEN the person allows it THEN nothing is filled in", async () => {
@@ -206,16 +209,47 @@ describe("a purchase", () => {
 	});
 
 	for (const action of ["paid", "stop"] as const)
-		it(`GIVEN the person pressed ${action} WHEN the agent opens the shop again THEN it is signed out there and the details are gone`, async () => {
+		it(`GIVEN the person pressed ${action} WHEN the agent opens the shop again THEN another browser does, which knows nothing of them`, async () => {
 			await filledIn();
 			await evaluate("localStorage.street = street.value");
+			const before = browser.starts();
 			await human({ action });
-			assert.equal(await stage(), undefined);
+			assert.deepEqual([await stage(), (await human({ action: "state" })).state?.tabs], [undefined, []]);
 			await agent({ action: "navigate", url: cardCompany });
 			const cookie = await evaluate("document.cookie");
 			await agent({ action: "navigate", url: shop });
 			assert.deepEqual([cookie, await evaluate("localStorage.street ?? ''")], ["", ""]);
+			assert.equal(browser.starts(), before + 1);
 		});
+
+	it("GIVEN Roam ended in the middle of a purchase WHEN an agent opens the shop THEN it gets an empty browser", async () => {
+		await filledIn();
+		// It had no time to let go of its browser.
+		const left = await chromium.connectOverCDP(browser.address);
+		const context = await connectShopBrowser(browser.address, join(root, "downloads"));
+		assert.deepEqual(await context.cookies(), []);
+		assert.deepEqual(
+			context.pages().map((page) => page.url()),
+			["about:blank"],
+		);
+		await left.close();
+		await context.close();
+	});
+
+	it("GIVEN a purchase in one chat WHEN another chat's agent uses the browser THEN it is refused", async () => {
+		await filledIn();
+		const other = engine.run({ conversation: "other", agent: true }, { action: "read" });
+		await assert.rejects(other, /one purchase at a time/);
+	});
+
+	it("GIVEN a detail the vault doesn't have WHEN the person lets the others in THEN the agent hears which is missing", async () => {
+		const { phone } = person;
+		person.phone = "";
+		await agent({ action: "details", boxes: { fullName: "#name", phone: "#email" } });
+		const { result } = await human({ action: "allow" });
+		person.phone = phone;
+		assert.equal(result, "Use my details here. Filled in: name. Not filled in: phone.");
+	});
 
 	it("GIVEN an agent WHEN it presses for the person THEN it is refused", async () => {
 		await agent({ action: "details", boxes });

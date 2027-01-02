@@ -285,7 +285,11 @@ export type EngineOptions = {
 	/** How long a conversation leaves its tabs unused before they close. */
 	idleMs?: number;
 	downloads: DownloadsOptions;
-	details: DetailsSource;
+	/**
+	 * Makes this the browser for buying: it gets the person's details from here, serves one conversation at a time, keeps
+	 * no addresses, and is let go of after each purchase.
+	 */
+	buysWith?: DetailsSource;
 };
 
 /**
@@ -304,15 +308,15 @@ export class BrowserEngine {
 	private readonly savedTabs: TabStore;
 	private readonly idleMs: number;
 	private readonly downloads: Downloads;
-	private readonly details: DetailsSource;
+	private readonly buysWith: DetailsSource | undefined;
 
 	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
-	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads, details }: EngineOptions) {
+	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads, buysWith }: EngineOptions) {
 		this.connect = connect;
 		this.savedTabs = new TabStore(tabsFile);
 		this.idleMs = idleMs;
 		this.downloads = new Downloads(downloads);
-		this.details = details;
+		this.buysWith = buysWith;
 	}
 
 	/** Ends this engine for good: its tabs close, and the browser stays. */
@@ -346,6 +350,7 @@ export class BrowserEngine {
 			this.groups.delete(conversation);
 			this.idled.add(conversation);
 			for (const { page } of [...group.tabs]) void page.close().catch(() => {});
+			if (this.buysWith) void this.letGo();
 		}, this.idleMs).unref();
 	}
 
@@ -431,13 +436,12 @@ export class BrowserEngine {
 	}
 
 	private save(group: Group, conversation: string) {
-		if (!this.context || this.groups.get(conversation) !== group) return;
-		const kept = group.checkout.holdsDetails ? [] : group.tabs;
-		const tabs = kept.map((tab) => ({
+		if (this.buysWith || !this.context || this.groups.get(conversation) !== group) return;
+		const tabs = group.tabs.map((tab) => ({
 			url: tab.page.url(),
 			...(tab.scroll && { scroll: tab.scroll }),
 		}));
-		const active = group.active ? kept.indexOf(group.active) : 0;
+		const active = group.active ? group.tabs.indexOf(group.active) : 0;
 		this.savedTabs.set(conversation, { tabs, active: Math.max(0, active) });
 	}
 
@@ -487,7 +491,7 @@ export class BrowserEngine {
 			conversation,
 			tabs: [],
 			agents: 0,
-			checkout: new Checkout(this.details),
+			checkout: new Checkout(this.buysWith),
 		};
 		// An agent's own step in a purchase answers also where it makes the page private.
 		const signals = [this.access.signal, ...(isAgentsStep(command) ? [] : [group.checkout.signal])];
@@ -515,7 +519,14 @@ export class BrowserEngine {
 			this.access.abort(new Error("Pi is paused in this browser. Wait for a person to resume it."));
 			return {};
 		}
-		if (poll && this.idled.has(conversation))
+		const other = this.buysWith && [...this.groups.values()].find((each) => each.conversation !== conversation);
+		if (other && !poll) {
+			if (other.checkout.underway)
+				throw new Error("Another chat is buying something. This browser serves one purchase at a time.");
+			this.idled.add(other.conversation);
+			await this.letGo();
+		}
+		if (poll && (other || this.idled.has(conversation)))
 			return command.action === "state" ? { state: await this.state(group) } : { result: [] };
 		this.idled.delete(conversation);
 		if (!poll || !this.groups.has(conversation)) this.touch(group, conversation);
@@ -552,17 +563,18 @@ export class BrowserEngine {
 		}
 	}
 
-	/** Closes the purchase's tabs and signs out of the shop: no page opened later shows the person's details. */
-	private async leaveShop(group: Group, shop: string) {
-		const context = await this.context;
-		const page = group.active?.page;
-		if (!context || !page) return;
-		const session = await context.newCDPSession(page);
-		await session.send("Storage.clearDataForOrigin", { origin: shop, storageTypes: "all" });
-		const domain = new URL(shop).hostname.replace(/^www\./, "");
-		const ofShop = (await context.cookies()).filter((cookie) => `.${cookie.domain}`.endsWith(`.${domain}`));
-		for (const { name, domain, path } of ofShop) await context.clearCookies({ name, domain, path });
-		await Promise.all([...group.tabs].map((tab) => tab.page.close().catch(() => {})));
+	/** Throws the shop's browser away, and with it the sign-in and everything the shop knows of the person. */
+	private async endPurchase(group: Group) {
+		this.idled.add(group.conversation);
+		await this.letGo();
+	}
+
+	/** Lets go of the browser, which closes every tab. The next use connects again. */
+	private async letGo() {
+		const context = this.context;
+		this.context = undefined;
+		this.forgetGroups();
+		await (await context?.catch(() => undefined))?.close();
 	}
 
 	private async act(group: Group, command: Command, scope: Scope, signal?: AbortSignal): Promise<Reply> {
@@ -573,7 +585,7 @@ export class BrowserEngine {
 			return { state };
 		}
 		if (isPersonsStep(command))
-			return group.checkout.take(command, group.active?.page, (shop) => this.leaveShop(group, shop));
+			return group.checkout.take(command, group.active?.page, () => this.endPurchase(group));
 		if (command.action === "tabs") return { result: await this.state(group) };
 		if (command.action === "switch" || command.action === "close") {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);

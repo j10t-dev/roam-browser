@@ -44,9 +44,11 @@ export class Checkout {
 	private stage: Stage = { at: "none" };
 	private choices: readonly ElementHandle[] = [];
 	private looking = new AbortController();
-	private readonly details: DetailsSource;
+	private filling = false;
+	private readonly details: DetailsSource | undefined;
 
-	constructor(details: DetailsSource) {
+	/** Without `details` this browser isn't for buying, and every step of a purchase is refused. */
+	constructor(details: DetailsSource | undefined) {
 		this.details = details;
 	}
 
@@ -96,6 +98,7 @@ export class Checkout {
 	}
 
 	private ask(page: Page, boxes: Boxes): Reply {
+		if (!this.details) throw new Error("Nothing is bought in this browser.");
 		if (asked(boxes).length === 0) throw new Error("Name at least one box.");
 		this.stage = { at: "asking", shop: safeShop(page), page, boxes };
 		return { result: "The person is asked in the browser pane. End your turn: you get a message when they answer." };
@@ -150,16 +153,18 @@ export class Checkout {
 	}
 
 	/** Does what a person pressed, and answers what the agent should be told of it. */
-	async take(
-		command: PersonsStep,
-		page: Page | undefined,
-		closeShop: (shop: string) => Promise<void>,
-	): Promise<Reply> {
+	async take(command: PersonsStep, page: Page | undefined, endPurchase: () => Promise<void>): Promise<Reply> {
 		const { stage } = this;
 		switch (command.action) {
 			case "allow": {
 				if (stage.at !== "asking") throw new Error("Nobody asks for your details now.");
-				return { result: await this.fillIn(stage) };
+				if (this.filling) throw new Error("Your details are going in already.");
+				this.filling = true;
+				try {
+					return { result: await this.fillIn(stage) };
+				} finally {
+					this.filling = false;
+				}
 			}
 			case "refuse":
 				this.stage = { at: "none" };
@@ -175,7 +180,7 @@ export class Checkout {
 			case "paid":
 			case "stop": {
 				this.stage = { at: "none" };
-				if (stage.at !== "none") await closeShop(stage.shop);
+				if (stage.at !== "none") await endPurchase();
 				return {
 					result:
 						command.action === "paid" ? "I've paid. The order is placed." : "I've stopped. Nothing is bought.",
@@ -185,17 +190,20 @@ export class Checkout {
 	}
 
 	private async fillIn({ page, shop, boxes }: Extract<Stage, { at: "asking" }>): Promise<string> {
+		if (!this.details) throw new Error("Nothing is bought in this browser.");
 		const moved = "The page has moved on, so nothing more was filled in. Ask the agent to try again.";
 		if (new URL(page.url()).origin !== shop) throw new Error(moved);
 		const person = await this.details.read();
+		const missing = asked(boxes).filter((detail) => detail !== "newPassword" && !person[detail]);
 		const password = newPassword();
-		// Private first: nothing the agent still has under way may see them go in.
-		this.stage = { at: "filled", shop, hidden: [...Object.values(person), password] };
-		this.hideFromAgent();
 		if (boxes.newPassword) await this.details.keepLogin({ shop, email: person.email, password });
+		if (new URL(page.url()).origin !== shop) throw new Error(moved);
+		// Private first: nothing the agent still has under way may see them go in.
+		this.stage = { at: "filled", shop, hidden: [...Object.values(person), password].filter(Boolean) };
+		this.hideFromAgent();
 		const filled: Detail[] = [];
-		const missed: Detail[] = [];
-		for (const detail of asked(boxes)) {
+		const missed: Detail[] = [...missing];
+		for (const detail of asked(boxes).filter((detail) => !missing.includes(detail))) {
 			const value = detail === "newPassword" ? password : person[detail as keyof Details];
 			const done = await fillBox(page, shop, boxes[detail]!, value).catch(() => false);
 			(done ? filled : missed).push(detail);

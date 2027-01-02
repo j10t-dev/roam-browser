@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext } from "playwright";
-import { madeUpPerson } from "../details.ts";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, Command, Reply, Scope } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
@@ -25,14 +24,7 @@ async function fixture(t: TestContext, idle?: number) {
 		listFile: join(root, "downloads.json"),
 		save: () => assert.fail("Nothing is downloaded here"),
 	};
-	const start = () =>
-		new BrowserEngine({
-			connect,
-			tabsFile: join(root, "tabs.json"),
-			idleMs: idle,
-			downloads,
-			details: madeUpPerson(root),
-		});
+	const start = () => new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle, downloads });
 	let engine = start();
 	/** The plugin reloads: another engine takes over. */
 	const restart = async () => {
