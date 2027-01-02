@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Connects Roam to one vault in Proton Pass, called Shopping, and to nothing else. Run by a person, on the computer where
+# they are signed in to pass-cli. Run again, it gives Roam a new key, and the old one stops working.
+set -euo pipefail
+
+VAULT=Shopping
+AGENT=roam-shopping
+ROAM_HOST=${ROAM_HOST:-admin@pihost}
+HERE=$(dirname "$(readlink -f "$0")")
+
+say() { printf '\n%s\n' "$*"; }
+stop() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+# Runs a command on Roam's machine, in Roam's own account.
+on_roam() { ssh "$ROAM_HOST" "cd / && sudo -n -u roam env HOME=/home/roam bash -c $(printf %q "$1")"; }
+
+pass-cli info >/dev/null 2>&1 || stop "pass-cli isn't signed in here. Run: pass-cli login"
+on_roam 'test -x ~/.local/bin/pass-cli' || stop "Roam's machine has no pass-cli, or can't be reached. Nothing was changed."
+
+if pass-cli vault list --output json | jq -e --arg name "$VAULT" '[.. | objects | select(.name? == $name)] | length > 0' >/dev/null; then
+	say "1 of 3. The vault $VAULT is there."
+else
+	pass-cli vault create --name "$VAULT" >/dev/null
+	say "1 of 3. Made the vault $VAULT."
+fi
+
+identities() { pass-cli item list --vault-name "$VAULT" --filter-type identity --filter-state active --output json | jq '.items | length'; }
+until [ "$(identities)" = 1 ]; do
+	say "2 of 3. Put your address into it:
+  - Open Proton Pass, press +, then Identity.
+  - At the top, choose the vault $VAULT.
+  - Title: Me. Fill in your full name, email, phone number, street address, postcode and city.
+  - Save it. The vault must hold exactly one identity; it holds $(identities) now."
+	read -rp "Press Enter here when it is saved. " </dev/tty
+done
+say "2 of 3. Your address is there."
+
+if pass-cli agent list --output json | jq -e --arg name "$AGENT" '[.. | objects | select(.name? == $name)] | length > 0' >/dev/null; then
+	made=$(pass-cli agent renew "$AGENT" --expiration 1y --output json)
+else
+	made=$(pass-cli agent create "$AGENT" --expiration 1y)
+fi
+pass-cli agent access grant "$AGENT" --vault-name "$VAULT" --role editor >/dev/null
+# The key goes through the connection's input: no list of programs and no history ever shows it.
+jq -er '.token' <<<"$made" | sed 's/^PROTON_PASS_PERSONAL_ACCESS_TOKEN=//' |
+	on_roam 'umask 077; mkdir -p ~/.config/roam-shopping; rm -rf ~/.config/roam-shopping/session; cat > ~/.config/roam-shopping/key'
+unset made
+
+say "3 of 3. Trying the key on Roam's machine…"
+if ! { cat "$HERE/../pass-vault.ts" "$HERE/check-shopping-vault.ts"; } |
+	on_roam '"$(ls -d ~/.local/share/pi/install/node/*/bin/node | tail -1)" --disable-warning=ExperimentalWarning --input-type=module-typescript -'; then
+	on_roam 'rm -rf ~/.config/roam-shopping'
+	pass-cli agent delete "$AGENT" >/dev/null
+	stop "the key didn't do what it should, so it was deleted again. Your vault and address are still there."
+fi
+say "Done. Roam can use your address at shops you say yes to, and save new logins in $VAULT. To end it: pass-cli agent delete $AGENT"

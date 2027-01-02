@@ -12,48 +12,71 @@ export type PassVault = { command: string; folder: string };
  * The person's details from the one identity in the Proton Pass vault "Shopping", and new logins saved into that vault.
  * The key in `folder` opens nothing else. What Pass says when it fails may hold what it was given, so it is never passed on.
  */
-export function shoppingVault({ command, folder }: PassVault): DetailsSource {
-	async function pass(args: readonly string[], reason: string, input = ""): Promise<string> {
-		const key = await readFile(join(folder, "key"), "utf8").catch(() => undefined);
-		if (!key) throw new Error("Proton Pass isn't connected yet: the key for the vault Shopping is missing.");
-		await mkdir(join(folder, "session"), { recursive: true, mode: 0o700 });
-		const env = {
-			PATH: process.env.PATH,
-			HOME: folder,
-			PROTON_PASS_SESSION_DIR: join(folder, "session"),
-			PROTON_PASS_KEY_PROVIDER: "fs",
-			PROTON_PASS_NO_UPDATE_CHECK: "1",
-			PROTON_PASS_DISABLE_TELEMETRY: "1",
-			PASS_LOG_LEVEL: "off",
-			PROTON_PASS_PERSONAL_ACCESS_TOKEN: key.trim(),
-			PROTON_PASS_AGENT_REASON: reason,
-		};
-		// A sign-in lasts two hours.
-		if (!(await run(command, ["info"], env)).done && !(await run(command, ["login"], env)).done)
-			throw new Error("Proton Pass doesn't accept the key for the vault Shopping. It may have run out.");
-		const { done, output } = await run(command, args, env, input);
-		if (!done) throw new Error(`Proton Pass couldn't do this: ${args.slice(0, 2).join(" ")}.`);
-		return output;
-	}
+export function shoppingVault(vault: PassVault): DetailsSource {
 	return {
 		read: async () => {
 			const listed = ["item", "list", "--vault-name", VAULT, "--filter-type", "identity", "--output", "json"];
-			const identities = ids(JSON.parse(await pass(listed, "Find the address to shop with")));
+			const identities = ids(JSON.parse(await pass(vault, listed, "Find the address to shop with")));
 			const [identity] = identities;
 			if (identities.length !== 1 || identity === undefined)
 				throw new Error(
 					`The vault Shopping must hold one identity with your address. It holds ${identities.length}.`,
 				);
 			const view = ["item", "view", "--vault-name", VAULT, "--item-id", identity, "--output", "json"];
-			return detailsIn(JSON.parse(await pass(view, "Fill in the address at a shop you said yes to")));
+			return detailsIn(JSON.parse(await pass(vault, view, "Fill in the address at a shop you said yes to")));
 		},
 		keepLogin: async ({ shop, email, password }) => {
 			const login = { title: new URL(shop).hostname, username: email, email, password, urls: [shop] };
 			const create = ["item", "create", "login", "--vault-name", VAULT, "--from-template", "-"];
 			// By its input, as anyone on the machine can read a program's arguments.
-			await pass(create, "Save the login of a new shop account", JSON.stringify(login));
+			await pass(vault, create, "Save the login of a new shop account", JSON.stringify(login));
 		},
 	};
+}
+
+/** The names of all vaults the key opens. */
+export async function vaultsOpenTo(vault: PassVault): Promise<string[]> {
+	const listed = JSON.parse(await pass(vault, ["vault", "list", "--output", "json"], "Check what the key opens"));
+	const vaults: readonly { name: string }[] = Array.isArray(listed) ? listed : listed.vaults;
+	return vaults.map(({ name }) => name);
+}
+
+/** Puts the login called `title` into the vault's bin. */
+export async function trashLogin(vault: PassVault, title: string): Promise<void> {
+	await pass(
+		vault,
+		["item", "trash", "--vault-name", VAULT, "--item-title", title],
+		"Remove the login made as a check",
+	);
+}
+
+/** Runs pass-cli with the key and answers what it prints. `reason` stands in the record that Proton Pass keeps. */
+async function pass(
+	{ command, folder }: PassVault,
+	args: readonly string[],
+	reason: string,
+	input = "",
+): Promise<string> {
+	const key = await readFile(join(folder, "key"), "utf8").catch(() => undefined);
+	if (!key) throw new Error("Proton Pass isn't connected yet: the key for the vault Shopping is missing.");
+	await mkdir(join(folder, "session"), { recursive: true, mode: 0o700 });
+	const env = {
+		PATH: process.env.PATH,
+		HOME: folder,
+		PROTON_PASS_SESSION_DIR: join(folder, "session"),
+		PROTON_PASS_KEY_PROVIDER: "fs",
+		PROTON_PASS_NO_UPDATE_CHECK: "1",
+		PROTON_PASS_DISABLE_TELEMETRY: "1",
+		PASS_LOG_LEVEL: "off",
+		PROTON_PASS_PERSONAL_ACCESS_TOKEN: key.trim(),
+		PROTON_PASS_AGENT_REASON: reason,
+	};
+	// A sign-in lasts two hours.
+	if (!(await run(command, ["info"], env)).done && !(await run(command, ["login"], env)).done)
+		throw new Error("Proton Pass doesn't accept the key for the vault Shopping. It may have run out.");
+	const { done, output } = await run(command, args, env, input);
+	if (!done) throw new Error(`Proton Pass couldn't do this: ${args.slice(0, 2).join(" ")}.`);
+	return output;
 }
 
 /** The ids of the listed items: `items[].id`, or `item_id`. */

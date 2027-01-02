@@ -1,0 +1,9 @@
+[Unit]
+Description=Passes Roam's connection on to the browser for buying
+Requires=roam-shop-chromium.service
+After=roam-shop-chromium.service
+
+[Service]
+DynamicUser=yes
+# A minute after Roam let go of it, this ends, and the browser with it.
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=60s 127.0.0.1:9224

@@ -1,0 +1,8 @@
+[Unit]
+Description=Starts the browser for buying at the first connection
+
+[Socket]
+ListenStream=127.0.0.1:9223
+
+[Install]
+WantedBy=sockets.target

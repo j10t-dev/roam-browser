@@ -1,0 +1,31 @@
+[Unit]
+Description=Browser for buying (empty at every start)
+# Only while somebody shops.
+StopWhenUnneeded=yes
+
+[Service]
+User=roam-browser
+Environment=LANG=en_GB.UTF-8
+# In memory, and gone with everything in it each time the browser ends.
+RuntimeDirectory=roam-shop-chromium
+RuntimeDirectoryMode=0700
+Environment=HOME=/run/roam-shop-chromium
+ExecStart=/usr/bin/xvfb-run --server-num=98 --server-args="-screen 0 1920x1200x24 -nolisten tcp" /usr/bin/chromium \
+	--user-data-dir=/run/roam-shop-chromium/profile \
+	--remote-debugging-address=127.0.0.1 --remote-debugging-port=9224 \
+	--window-size=1280,900 --lang=en-GB \
+	--no-first-run --no-default-browser-check --disable-sync --password-store=basic --mute-audio \
+	--hide-crash-restore-bubble --disable-prompt-on-repost \
+	--auto-accept-this-tab-capture --auto-select-tab-capture-source-by-title=__pi_capture__ \
+	--disable-background-timer-throttling --disable-backgrounding-occluded-windows \
+	--disable-renderer-backgrounding --disable-ipc-flooding-protection \
+	about:blank
+ExecStartPost=/bin/sh -c 'for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:9224/json/version && exit 0; sleep 0.2; done; exit 1'
+# Nothing a page says may end up in the log.
+StandardOutput=null
+StandardError=null
+Restart=always
+RestartSec=1
+MemoryMax=1500M
+MemorySwapMax=0
+OOMPolicy=continue
