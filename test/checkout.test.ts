@@ -279,7 +279,8 @@ describe("a purchase", () => {
 		await filledIn();
 		await choose("Continue");
 		await agent({ action: "hand_over", reason: "pay" });
-		const end = Date.now() + 5000;
+		// The page's video starts at the same time, which holds the look up for some seconds.
+		const end = Date.now() + 30_000;
 		let to: string | undefined;
 		while (!to && Date.now() < end) {
 			const shown = (await human({ action: "state", viewer: "pane" })).state?.checkout;

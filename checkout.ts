@@ -183,13 +183,17 @@ export class Checkout {
 	lookForCardBoxes() {
 		const { stage, buying } = this;
 		if (stage.at !== "paying" || !buying || performance.now() - this.cardLookedAt < lookAgainMs) return;
-		this.cardLookedAt = performance.now();
-		void findCardBoxes(stage.page, stage.shop, buying.cardCompanies).then(
-			(found) => {
-				stage.card = found;
-			},
-			() => {},
-		);
+		this.cardLookedAt = Number.POSITIVE_INFINITY; // one look at a time
+		void findCardBoxes(stage.page, stage.shop, buying.cardCompanies)
+			.then(
+				(found) => {
+					stage.card = found;
+				},
+				() => {},
+			)
+			.finally(() => {
+				this.cardLookedAt = performance.now();
+			});
 	}
 
 	/** Does what a person pressed, and answers what the agent should be told of it. */
