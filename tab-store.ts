@@ -5,7 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Point } from "./protocol.ts";
 
-export type SavedTabs = { tabs: { url: string; scroll?: Point }[]; active: number };
+export type SavedTab = { url: string; scroll?: Point };
+export type SavedTabs = { tabs: SavedTab[]; active: number };
 
 export class TabStore {
 	private data: Record<string, SavedTabs> = {};

@@ -630,6 +630,17 @@ it("keeps frames and diagnostics tied to their tab when switching", async () => 
 	assert.equal(page.screen.queryByLabelText("Browser page"), null);
 });
 
+it("GIVEN another tab was shown for a moment WHEN the first is back THEN its picture is asked for anew", async () => {
+	const { state } = await render();
+	await page.screen.findByLabelText("Browser page");
+	const picture = state.frame;
+	state.tabs = [...state.tabs, { id: "2", title: "Other", url: "https://example.com" }];
+	Object.assign(state, { active: "2", frame: undefined });
+	await page.screen.findByText("Waiting for page…");
+	Object.assign(state, { active: "1", frame: picture });
+	await page.screen.findByLabelText("Browser page");
+});
+
 it("shows each download: how much has come, where it was saved, or why not; one that ended can be dismissed", async () => {
 	const { state } = await render();
 	state.downloads = [

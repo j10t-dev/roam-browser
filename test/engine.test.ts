@@ -7,11 +7,12 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext } from "playwright";
 import { BrowserEngine } from "../engine.ts";
+import { Pause } from "../pause.ts";
 import type { BrowserState, Command, Reply, Scope } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
 import { startBrowser } from "./ordinary-browser.ts";
 
-async function fixture(t: TestContext, idle?: number) {
+async function fixture(t: TestContext, idle?: number, agentMs?: number) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
 	let browser = await startBrowser(join(root, "profile"));
 	const pages: { context?: BrowserContext } = {};
@@ -24,7 +25,15 @@ async function fixture(t: TestContext, idle?: number) {
 		listFile: join(root, "downloads.json"),
 		save: () => assert.fail("Nothing is downloaded here"),
 	};
-	const start = () => new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle, downloads });
+	const start = () =>
+		new BrowserEngine({
+			connect,
+			tabsFile: join(root, "tabs.json"),
+			idleMs: idle,
+			agentMs,
+			downloads,
+			pause: new Pause(join(root, "paused")),
+		});
 	let engine = start();
 	/** The plugin reloads: another engine takes over. */
 	const restart = async () => {
@@ -72,12 +81,19 @@ async function fixture(t: TestContext, idle?: number) {
 	assert(address && typeof address !== "string");
 	const url = `http://127.0.0.1:${address.port}/`;
 	const scope = { conversation: "main", agent: true };
-	const run = (command: Command, override?: Partial<Scope>) => engine.run({ ...scope, ...override }, command);
-	const human = (command: Command) => run(command, { agent: false });
+	const run = (command: Command, override?: Partial<Scope>, stop?: AbortSignal) =>
+		engine.run({ ...scope, ...override }, command, stop);
+	/** The site stops answering, until the function this answers is called. */
+	const takeDown = async () => {
+		server.close();
+		server.closeAllConnections();
+		return () => new Promise<void>((done) => server.listen(address.port, "127.0.0.1", done));
+	};
+	const human = (command: Command, override?: Partial<Scope>) => run(command, { ...override, agent: false });
 	// As a mounted pane asks: by its own name, so it gets the tab's video.
 	const state = async (since?: number) => (await human({ action: "state", since, viewer: "pane" })).state!;
 	const evaluate = async (script: string) => (await run({ action: "evaluate", script })).result;
-	return { url, run, human, evaluate, state, restart, restartBrowser, pages, slow: slow.promise };
+	return { url, run, human, evaluate, state, restart, restartBrowser, takeDown, pages, slow: slow.promise };
 }
 
 /** A frame's video chunks: their sizes and whether each is a key frame (`packChunks`). */
@@ -831,4 +847,123 @@ test("GIVEN a page that crashed THEN its tab closes, and the conversation can op
 	await until(state, (s) => s.tabs.length === 0);
 	await run({ action: "navigate", url });
 	assert.equal((await state()).tabs.length, 1);
+});
+
+/** Fails where `answer` takes longer than a hung page may hold anybody up. */
+async function soon<T>(answer: Promise<T>): Promise<T> {
+	const late = delay(5000, undefined, { ref: false }).then(() => assert.fail("No answer within five seconds"));
+	return Promise.race([answer, late]);
+}
+const never = { action: "evaluate", script: "new Promise(() => {})" } as const;
+
+test("GIVEN an agent's script that never ends WHEN a person pauses THEN the agent's call ends", async (t) => {
+	const { url, run, human, state } = await fixture(t);
+	await run({ action: "navigate", url });
+	const ended = assert.rejects(run(never), /paused/);
+	await until(state, (s) => s.control === "agent");
+	await human({ action: "pause" });
+	await soon(ended);
+});
+
+test("GIVEN an agent's script that never ends WHEN a person stops the agent THEN it no longer uses the browser", async (t) => {
+	const { url, run, state } = await fixture(t);
+	await run({ action: "navigate", url });
+	const stop = new AbortController();
+	const ended = assert.rejects(run(never, {}, stop.signal), /stopped/);
+	await until(state, (s) => s.control === "agent");
+	stop.abort(new Error("stopped"));
+	await soon(ended);
+	assert.equal((await state()).control, "idle");
+});
+
+test("GIVEN a page that never answers an agent WHEN its time is up THEN the agent is told, and uses the browser no longer", async (t) => {
+	const { url, run, evaluate, state } = await fixture(t, undefined, 3000);
+	await run({ action: "navigate", url });
+	const given = /no answer within 3 seconds/;
+	await soon(assert.rejects(run(never), given));
+	assert.equal(await evaluate("new Promise((done) => setTimeout(done, 500, 'done'))"), "done");
+	await evaluate("setTimeout(() => { for (;;); }, 0); undefined");
+	await soon(assert.rejects(run({ action: "mouse", event: "move", x: 5, y: 5, button: "left" }), given));
+	assert.equal((await state()).control, "idle");
+});
+
+test("GIVEN a tab that hangs WHEN an agent lists the tabs or a person resumes the agents THEN both are answered", async (t) => {
+	const { url, run, human, evaluate } = await fixture(t);
+	await run({ action: "navigate", url });
+	await run({ action: "tabs" });
+	await evaluate("setTimeout(() => { for (;;); }, 0); undefined");
+	await soon(run({ action: "new", url }));
+	const { tabs } = (await soon(run({ action: "tabs" }))).result as BrowserState;
+	assert.deepEqual(
+		tabs.map(({ title }) => title),
+		["Browser test", "Browser test"],
+	);
+	await human({ action: "pause" });
+	await soon(human({ action: "resume" }));
+	assert.equal(await evaluate("1 + 1"), 2);
+});
+
+test("GIVEN a person paused the agents WHEN the plugin reloads THEN they stay paused until a person resumes them", async (t) => {
+	const { url, run, human, restart } = await fixture(t);
+	await human({ action: "pause" });
+	await restart();
+	await assert.rejects(run({ action: "navigate", url }), /paused/);
+	await human({ action: "resume" });
+	await restart();
+	await run({ action: "navigate", url });
+});
+
+test("GIVEN a site that is down as its tab opens again WHEN it is up at the next time THEN the tab is there", async (t) => {
+	const { url, run, human, state, restart, takeDown } = await fixture(t);
+	await run({ action: "navigate", url });
+	const bringUp = await takeDown();
+	await restart();
+	await state();
+	await restart();
+	await bringUp();
+	await state();
+	const addresses = async () => (await state()).tabs.map((tab) => tab.url);
+	assert.deepEqual(await addresses(), [url]);
+	// Just as well where the site goes down while its tab is open.
+	const bringUpAgain = await takeDown();
+	await human({ action: "reload" }).catch(() => {});
+	await until(state, ({ tabs }) => tabs[0]!.url.startsWith("chrome-error:"));
+	await restart();
+	await bringUpAgain();
+	assert.deepEqual(await addresses(), [url]);
+	// An address a person leaves for an empty page doesn't come back.
+	await human({ action: "navigate", url: "about:blank" });
+	await restart();
+	assert.deepEqual(await addresses(), ["about:blank"]);
+});
+
+test("GIVEN tabs that are still opening again WHEN the plugin reloads THEN none of them is lost", async (t) => {
+	const { url, run, state, restart, pages } = await fixture(t);
+	await run({ action: "navigate", url });
+	await run({ action: "new", url: `${url}second` });
+	await restart();
+	const before = pages.context;
+	const opening = state().catch(() => {});
+	while (pages.context === before) await delay(5);
+	await restart();
+	await opening;
+	assert.deepEqual(
+		(await state()).tabs.map((tab) => tab.url),
+		[url, `${url}second`],
+	);
+});
+
+test("GIVEN a page on its way to a slow site WHEN its pane opens, and then another chat's THEN the second has its picture first", async (t) => {
+	const { url, run, human, state, evaluate, slow } = await fixture(t);
+	const other = { conversation: "other" };
+	await run({ action: "navigate", url });
+	await run({ action: "navigate", url }, other);
+	await evaluate("location.href = '/slow'; undefined");
+	await slow;
+	await state();
+	const look = async () => (await human({ action: "state", viewer: "another pane" }, other)).state!;
+	await until(look, (s) => !!s.frame);
+	assert.equal((await state()).tabs[0]!.url, url, "the first page had not come yet");
+	await until(state, ({ tabs }) => tabs[0]!.url.endsWith("/slow"));
+	await until(state, (s) => !!s.frame);
 });

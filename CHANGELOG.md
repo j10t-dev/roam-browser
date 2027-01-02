@@ -1,3 +1,19 @@
+## [0.3.1]
+
+### Changed
+
+- One call of an agent takes two minutes at most.
+
+### Fixed
+
+- One page that doesn't answer no longer keeps the panes of other conversations at "Waiting for page…".
+- Going to another tab and back within a second no longer leaves "Waiting for page…" on a page where nothing moves.
+- A pane that was hidden shows the page as it is now, not the picture from before.
+- An agent's call ends at once when someone pauses or stops the agent, also in a page that hangs. Such a page no longer holds up the list of tabs or **Resume**.
+- **Pause Pi** holds through a restart or an update, and for the browser for shopping too.
+- Tabs keep their address where their site is down, and where Roam restarts while they are opened again.
+- In the browser for shopping, an agent's page could open where nobody saw it.
+
 ## [0.3.0]
 
 ### Added

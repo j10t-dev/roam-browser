@@ -5,8 +5,9 @@
 // page itself is never asked for anything. When the picture stops moving, the last frame is sent once more as a sharp
 // key frame.
 
+import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext, CDPSession, Page } from "playwright";
-import { within } from "./turns.ts";
+import { unanswered, within } from "./turns.ts";
 
 export const ORIGIN = "https://pi-capture.invalid";
 const BINDING = "__piVideo";
@@ -145,9 +146,23 @@ const CAPTURER = `(() => {
 	};
 })()`;
 
+/**
+ * Runs in the page to capture: gives it a title with the marker, and answers the one it had. It takes that back after
+ * `ms`, as the page may have left for a slow site by then, and nobody can ask it anything.
+ */
+function markTitle({ marker, ms }: { marker: string; ms: number }): string {
+	const title = document.title;
+	document.title = marker;
+	setTimeout(() => {
+		if (document.title === marker) document.title = title;
+	}, ms);
+	return title;
+}
+
 /** One context's capturer page, made at the first capture. */
 export class Capturer {
 	private opened?: Promise<CDPSession>;
+	private browser?: Promise<CDPSession>;
 	private readonly handlers = new Map<string, { generation: number; take: (payload: string) => void }>();
 	private readonly context: BrowserContext;
 	private readonly startMs: number;
@@ -190,24 +205,33 @@ export class Capturer {
 	 * Starts capturing `target` as `id`: its messages go to `handler`. One start at a time, because Chromium takes the
 	 * first tab whose title has the marker. Skipped where it is no longer `wanted` at its turn.
 	 */
-	start(id: string, generation: number, target: Page, wanted: () => boolean, handler: (payload: string) => void) {
-		const started = this.starts.then(async () => {
+	async start(
+		id: string,
+		generation: number,
+		target: Page,
+		wanted: () => boolean,
+		handler: (payload: string) => void,
+	) {
+		// A page may not answer for minutes, as while it waits for a site: it gets its turn only once it does.
+		await target.evaluate(() => {});
+		const turn = this.starts.then(async () => {
 			if (wanted()) await this.startNow(id, generation, target, handler);
 		});
-		this.starts = started.catch(() => {});
-		return started;
+		this.starts = turn.catch(() => {});
+		await turn;
 	}
 
 	private async startNow(id: string, generation: number, target: Page, handler: (payload: string) => void) {
 		this.handlers.set(id, { generation, take: handler });
 		const session = await this.open();
+		await this.noneMarked();
+		const until = performance.now() + this.startMs;
+		const left = () => until - performance.now();
 		// Chrome picks the tab whose title has the marker, for as long as it takes to start.
-		const marker = `${MARKER} ${id}`;
-		const title = await target.evaluate((text) => {
-			const old = document.title;
-			document.title = text;
-			return old;
-		}, marker);
+		const marker = `${MARKER} ${id} ${generation}`;
+		const marked = target.evaluate(markTitle, { marker, ms: this.startMs });
+		if (!(await within(marked, left()))) throw unanswered();
+		const title = await marked;
 		try {
 			// Chrome only starts a capture from the page in front: ours, for that moment.
 			await this.page?.bringToFront().catch(() => {});
@@ -216,21 +240,37 @@ export class Capturer {
 				awaitPromise: true,
 				userGesture: true,
 			});
-			if (!(await within(started, this.startMs))) {
+			if (!(await within(started, left()))) {
 				this.startOver();
 				throw new Error("the capture did not start");
 			}
 		} finally {
-			await target.bringToFront().catch(() => {});
-			await target
-				.evaluate(
-					([text, old]) => {
-						if (document.title === text) document.title = old;
-					},
-					[marker, title] as const,
-				)
-				.catch(() => {});
+			const restored = target.evaluate(
+				({ marker, title }) => {
+					if (document.title === marker) document.title = title;
+				},
+				{ marker, title },
+			);
+			await within(
+				Promise.all([target.bringToFront(), restored]).catch(() => {}),
+				left(),
+			);
 		}
+	}
+
+	/**
+	 * Waits until no page has the marker. One that stopped answering as its capture started may have it still: Chrome would
+	 * take that page for the next one, and a person would click on what they don't see.
+	 */
+	private async noneMarked() {
+		this.browser ??= this.context.browser()!.newBrowserCDPSession();
+		const browser = await this.browser;
+		for (let attempt = 0; attempt < 20; attempt++) {
+			const { targetInfos } = await browser.send("Target.getTargets");
+			if (!targetInfos.some(({ title }) => title.includes(MARKER))) return;
+			await delay(50);
+		}
+		throw new Error("another page in this browser hangs. It has to answer or be closed first.");
 	}
 
 	/** A start that hangs holds up every later one in its page. The page goes, and the captures in it have ended. */
@@ -371,8 +411,9 @@ export class TabVideo {
 		} catch (error) {
 			// A start given up on may still succeed: it must not run on unseen.
 			this.capturer.stop(this.id);
-			// A page that loads just then takes its title away before anything started: the pane's next poll tries again.
-			const left = String(error).includes("context was destroyed");
+			// A page that loads just then takes its title away before anything started, or doesn't answer: the pane's next
+			// poll tries again.
+			const left = /context was destroyed|isn't answering/.test(String(error));
 			if (generation === this.generation && !left) this.fail(String(error).slice(0, 300));
 		} finally {
 			this.starting = false;

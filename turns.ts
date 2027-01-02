@@ -38,6 +38,19 @@ export function unanswered() {
 	return new Error("The page isn't answering, so this didn't reach it. Try again, or reload the page.");
 }
 
+/** What `promise` answers, or fails as soon as `signal` aborts: what was begun then goes on unheard. */
+export async function unlessAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	const aborted = Promise.withResolvers<never>();
+	const abort = () => aborted.reject(signal.reason);
+	signal.addEventListener("abort", abort, { once: true });
+	if (signal.aborted) abort();
+	try {
+		return await Promise.race([promise, aborted.promise]);
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
+}
+
 /** Whether `promise` is done within `ms`. */
 export async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
 	let timer: NodeJS.Timeout | undefined;

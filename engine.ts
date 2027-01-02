@@ -4,21 +4,25 @@ import { keepFromAsking } from "./blocked.ts";
 import { diagnostics, pageAction } from "./browser-page.ts";
 import { type Buying, Checkout, isAgentsStep, isPersonsStep } from "./checkout.ts";
 import { Downloads, type DownloadsOptions } from "./downloads.ts";
+import type { Pause } from "./pause.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 import { openWindow } from "./shared-browser.ts";
-import { TabStore } from "./tab-store.ts";
-import { Turns } from "./turns.ts";
+import { type SavedTab, TabStore } from "./tab-store.ts";
+import { Turns, unlessAborted, within } from "./turns.ts";
 import { Capturer, packChunks, TabVideo } from "./video.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
 const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
+const agentTimeout = 2 * 60 * 1000;
 
 // How long a pane's request waits for a frame before it answers without one: how late a pane without frames learns of
 // a pause, a new tab or Pi at work.
 const frameWaitMs = 250;
 const titleIntervalMs = 500;
 const rememberMs = 500;
+/** How long a page that hangs may hold up what is asked of every tab. */
+const hungMs = 1000;
 let revision = 0;
 
 /** What one mounted pane was sent of a tab's video, and its requests waiting for more, oldest first. */
@@ -41,6 +45,8 @@ class Tab {
 	fitPane = true;
 	scroll?: Point;
 	title = "";
+	/** The address to open again: the page's, or where that is Chrome's own error page, the one it stands for. */
+	address: string;
 	private titleAt = 0;
 	private readonly viewers = new Map<string, Viewer>();
 	private input?: Promise<CDPSession>;
@@ -81,6 +87,7 @@ class Tab {
 
 	constructor(page: Page, paused: () => boolean, capturer: Capturer) {
 		this.page = page;
+		this.address = page.url();
 		this.video = new TabVideo(
 			this.id,
 			page,
@@ -104,7 +111,13 @@ class Tab {
 		});
 		page.on("framenavigated", (frame) => {
 			if (asked.delete(frame) || /^(about|data|blob):/.test(frame.url())) this.loaded.set(frame, revision);
+			if (frame === page.mainFrame() && !frame.url().startsWith("chrome-error:")) this.address = frame.url();
 		});
+	}
+
+	/** What opens this tab again. */
+	saved(): SavedTab {
+		return { url: this.address, ...(this.scroll && { scroll: this.scroll }) };
 	}
 
 	/** The page's size in CSS pixels: no emulated viewport, the window is the size. */
@@ -163,16 +176,16 @@ class Tab {
 		if (this.watching && this.resizing === resizing) void this.video.start();
 	}
 
+	/** Takes the page's title. Where it gives none, the last one known stays. */
+	async readTitle() {
+		this.title = await this.page.title().catch(() => this.title);
+	}
+
 	// A busy page answers late, so a pane's stream shows the last title known and never waits for it.
 	refreshTitle() {
 		if (performance.now() - this.titleAt < titleIntervalMs) return;
 		this.titleAt = performance.now();
-		void this.page.title().then(
-			(title) => {
-				this.title = title;
-			},
-			() => {},
-		);
+		void this.readTitle();
 		void this.page
 			.evaluate(() => ({ x: window.scrollX, y: window.scrollY }))
 			.then(
@@ -269,6 +282,8 @@ type Group = {
 	tabs: Tab[];
 	active?: Tab;
 	opening?: Promise<void>;
+	/** Its tabs are open again: only then do they say what there is to keep. */
+	opened?: true;
 	agents: number;
 	readonly checkout: Checkout;
 	/** Closes the tabs once nobody has used them for a while. */
@@ -283,7 +298,11 @@ export type EngineOptions = {
 	tabsFile: string;
 	/** How long a conversation leaves its tabs unused before they close. */
 	idleMs?: number;
+	/** How long one call of an agent may take. */
+	agentMs?: number;
 	downloads: DownloadsOptions;
+	/** Every browser's own engine has the same one. */
+	pause: Pause;
 	/**
 	 * Makes this the browser for buying: it gets the person's details from here, serves one conversation at a time, keeps
 	 * no addresses, and is let go of after each purchase.
@@ -302,20 +321,32 @@ export class BrowserEngine {
 	/** The conversations whose tabs closed unused: looking at the pane alone doesn't open them again. */
 	private readonly idled = new Set<string>();
 	private ended = false;
-	private access = new AbortController();
+	private readonly pause: Pause;
 	private readonly connect: () => Promise<BrowserContext>;
 	private readonly savedTabs: TabStore;
 	private readonly idleMs: number;
+	private readonly agentMs: number;
 	private readonly downloads: Downloads;
 	private readonly buysWith: Buying | undefined;
 
 	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
-	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads, buysWith }: EngineOptions) {
+	constructor({
+		connect,
+		tabsFile,
+		idleMs = idleTimeout,
+		agentMs = agentTimeout,
+		downloads,
+		pause,
+		buysWith,
+	}: EngineOptions) {
 		this.connect = connect;
 		this.savedTabs = new TabStore(tabsFile);
 		this.idleMs = idleMs;
+		this.agentMs = agentMs;
 		this.downloads = new Downloads(downloads);
+		this.pause = pause;
 		this.buysWith = buysWith;
+		pause.beforeEnd(() => this.forgetPrivate());
 	}
 
 	/** Ends this engine for good: its tabs close, and the browser stays. */
@@ -355,7 +386,7 @@ export class BrowserEngine {
 
 	/** Takes `page` as a tab of `group`; its default size is set by the time the answer comes. */
 	private track(group: Group, page: Page): Promise<void> {
-		const tab = new Tab(page, () => this.access.signal.aborted, this.capturer!);
+		const tab = new Tab(page, () => this.pause.holds, this.capturer!);
 		// A new window has whatever size Chromium gives it: every tab starts at the default, unless a pane sized it first.
 		const sized = tab.startSize().catch(() => {});
 		group.tabs.push(tab);
@@ -414,6 +445,7 @@ export class BrowserEngine {
 			tabs.map(async (tab, i) => {
 				const { url, scroll } = saved[i]!;
 				if (!/^https?:/.test(url)) return;
+				tab.address = url;
 				await tab.page.goto(url, { waitUntil: "commit" }).catch(() => {});
 				if (scroll && (scroll.x || scroll.y))
 					void tab.page
@@ -439,21 +471,14 @@ export class BrowserEngine {
 	}
 
 	private save(group: Group, conversation: string) {
-		if (this.buysWith || !this.context || this.groups.get(conversation) !== group) return;
-		const tabs = group.tabs.map((tab) => ({
-			url: tab.page.url(),
-			...(tab.scroll && { scroll: tab.scroll }),
-		}));
+		if (this.buysWith || !this.context || !group.opened || this.groups.get(conversation) !== group) return;
+		const tabs = group.tabs.map((tab) => tab.saved());
 		const active = group.active ? group.tabs.indexOf(group.active) : 0;
 		this.savedTabs.set(conversation, { tabs, active: Math.max(0, active) });
 	}
 
 	private async state(group: Group): Promise<BrowserState> {
-		await Promise.all(
-			group.tabs.map(async (tab) => {
-				tab.title = await tab.page.title().catch(() => "");
-			}),
-		);
+		await Promise.all(group.tabs.map((tab) => within(tab.readTitle(), hungMs)));
 		return this.snapshot(group);
 	}
 
@@ -476,7 +501,7 @@ export class BrowserEngine {
 			active: active?.id ?? "",
 			fitPane: active?.fitPane ?? true,
 			viewport: active?.size() ?? viewport,
-			control: this.access.signal.aborted ? "paused" : group.agents ? "agent" : "idle",
+			control: this.pause.holds ? "paused" : group.agents ? "agent" : "idle",
 			revision: revision ?? active?.shown ?? 0,
 			scroll: active?.scroll,
 			downloads: this.downloads.of(group.conversation),
@@ -491,7 +516,8 @@ export class BrowserEngine {
 		return this.groups.get(conversation)?.checkout.underway ?? false;
 	}
 
-	async run(scope: Scope, command: Command): Promise<Reply> {
+	/** Does `command`. An agent's ends when the agents are paused, its own call is stopped (`stop`) or its time is up. */
+	async run(scope: Scope, command: Command, stop?: AbortSignal): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
 		if (agent && (["state", "pause", "resume", "fit"].includes(action) || isPersonsStep(command)))
@@ -503,29 +529,23 @@ export class BrowserEngine {
 			checkout: new Checkout(this.buysWith),
 		};
 		// An agent's own step in a purchase answers also where it makes the page private.
-		const signals = [this.access.signal, ...(isAgentsStep(command) ? [] : [group.checkout.signal])];
-		const signal = agent ? AbortSignal.any(signals) : undefined;
+		const timeUp = new AbortController();
+		const signals = [
+			this.pause.signal,
+			timeUp.signal,
+			stop,
+			isAgentsStep(command) ? undefined : group.checkout.signal,
+		];
+		const signal = agent ? AbortSignal.any(signals.filter((each) => each !== undefined)) : undefined;
 		signal?.throwIfAborted();
 		if (agent) group.checkout.admit(action);
 		const poll = !agent && (action === "state" || action === "diagnostics");
 		if (action === "resume") {
-			if (this.access.signal.aborted) {
-				const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
-				await Promise.all(
-					tabs.map((tab) => tab.page.evaluate(() => performance.clearResourceTimings()).catch(() => {})),
-				);
-				for (const group of this.groups.values()) {
-					for (const tab of group.tabs) {
-						tab.stop();
-						tab.logs.clearPrivate();
-					}
-				}
-				this.access = new AbortController();
-			}
+			await this.pause.end();
 			return {};
 		}
 		if (action === "pause") {
-			this.access.abort(new Error("Pi is paused in this browser. Wait for a person to resume it."));
+			this.pause.start();
 			return {};
 		}
 		const other = this.buysWith && [...this.groups.values()].find((each) => each.conversation !== conversation);
@@ -534,12 +554,18 @@ export class BrowserEngine {
 				throw new Error("Another chat is buying something. This browser serves one purchase at a time.");
 			this.idled.add(other.conversation);
 			await this.letGo();
+			// A pane may have opened this conversation's tabs meanwhile.
+			return this.run(scope, command, stop);
 		}
 		if (poll && (other || this.idled.has(conversation)))
 			return command.action === "state" ? { state: await this.state(group) } : { result: [] };
 		this.idled.delete(conversation);
 		if (!poll || !this.groups.has(conversation)) this.touch(group, conversation);
 		if (agent) group.agents++;
+		const tooLong = new Error(
+			`There was no answer within ${this.agentMs / 1000} seconds. What you asked for may still go on in the page, until that is reloaded.`,
+		);
+		const timer = agent ? setTimeout(() => timeUp.abort(tooLong), this.agentMs) : undefined;
 		try {
 			const first = !this.groups.has(conversation);
 			let restored = false;
@@ -548,6 +574,7 @@ export class BrowserEngine {
 				group.opening = this.reopen(group, conversation)
 					.then((again) => {
 						restored = again;
+						group.opened = true;
 					})
 					.catch((error) => {
 						clearTimeout(group.idle);
@@ -561,14 +588,36 @@ export class BrowserEngine {
 			if ((!first || restored) && (action === "new" || (action === "navigate" && !group.active)))
 				await this.create(group);
 			signal?.throwIfAborted();
-			const reply = await this.act(group, command, scope, signal);
+			const acting = this.act(group, command, scope, signal);
+			const reply = await (signal ? unlessAborted(acting, signal) : acting);
 			this.remember(group, conversation);
 			return reply;
 		} finally {
+			clearTimeout(timer);
 			if (agent) group.agents--;
 			// Never deliver an answer (including an error containing page content)
 			// from an operation that was still in flight when someone paused.
 			signal?.throwIfAborted();
+		}
+	}
+
+	/** What the pages did while the agents were paused stays unknown to them. */
+	private async forgetPrivate() {
+		const tabs = [...this.groups.values()].flatMap((group) => group.tabs);
+		await Promise.all(
+			tabs.map(({ page }) =>
+				// A page that hangs does it once it answers again, before anything an agent asks of it then.
+				within(
+					page.evaluate(() => performance.clearResourceTimings()).catch(() => {}),
+					hungMs,
+				),
+			),
+		);
+		for (const group of this.groups.values()) {
+			for (const tab of group.tabs) {
+				tab.stop();
+				tab.logs.clearPrivate();
+			}
 		}
 	}
 

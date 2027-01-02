@@ -5,9 +5,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import type { Login } from "../details.ts";
 import { BrowserEngine } from "../engine.ts";
+import { Pause } from "../pause.ts";
 import type { Command } from "../protocol.ts";
 import { connectShopBrowser } from "../shared-browser.ts";
 import { startAnew } from "./ordinary-browser.ts";
@@ -84,6 +86,7 @@ describe("a purchase", () => {
 		engine = new BrowserEngine({
 			connect: () => connectShopBrowser(browser.address, join(root, "downloads")),
 			tabsFile: join(root, "tabs.json"),
+			pause: new Pause(join(root, "paused")),
 			downloads: {
 				folder: join(root, "downloads"),
 				listFile: join(root, "downloads.json"),
@@ -285,12 +288,12 @@ describe("a purchase", () => {
 		await filledIn();
 		await choose("Continue");
 		await agent({ action: "hand_over", reason: "pay" });
-		// The page's video starts at the same time, which holds the look up for some seconds.
-		const end = Date.now() + 30_000;
+		const end = Date.now() + 10_000;
 		let to: string | undefined;
 		while (!to && Date.now() < end) {
 			const shown = (await human({ action: "state", viewer: "pane" })).state?.checkout;
 			to = shown?.at === "paying" ? shown.cardTo : undefined;
+			await delay(5); // as from a page: a loop of its own would keep the browser's answers from arriving
 		}
 		assert.equal(to, new URL(cardCompany).host);
 	});
@@ -369,5 +372,13 @@ describe("a purchase", () => {
 	it("GIVEN an agent WHEN it presses for the person THEN it is refused", async () => {
 		await agent({ action: "details", boxes });
 		await assert.rejects(agent({ action: "allow", id: (await stage())?.id ?? "" }), /reserved for people/);
+	});
+
+	it("GIVEN another chat has the browser WHEN a pane looks while an agent takes it over THEN the agent's page opens where the pane shows it", async () => {
+		conversation++;
+		const opened = agent({ action: "navigate", url: shop });
+		await human({ action: "state" });
+		await opened;
+		assert.match(await read(), /Checkout/);
 	});
 });

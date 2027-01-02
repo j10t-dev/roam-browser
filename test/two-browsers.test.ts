@@ -14,7 +14,7 @@ import type { Command, Reply } from "../protocol.ts";
 import { startAnew, startBrowser } from "./ordinary-browser.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
-it("GIVEN a chat with Checkout tools and one without WHEN a page is opened in each THEN the first is in the browser for buying and the other in the shared one", async (t) => {
+it("GIVEN a chat with Checkout tools and one without WHEN a page is opened in each THEN the first is in the browser for buying and the other in the shared one, and a pause in one holds in both", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-two-"));
 	await mkdir(join(root, "passing"));
 	const shared = await startBrowser(join(root, "shared"));
@@ -70,4 +70,7 @@ it("GIVEN a chat with Checkout tools and one without WHEN a page is opened in ea
 
 	assert.deepEqual(await openIn(buying.address), [`${shared.address}/json/version?shops`]);
 	assert.deepEqual(await openIn(shared.address), [`${shared.address}/json/version?talks`]);
+
+	await run(talks, { action: "pause" });
+	assert.equal((await run(shops, { action: "state" })).state?.control, "paused");
 });

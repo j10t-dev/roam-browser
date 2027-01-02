@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "j10t.browser",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"title": "Shared browser",
 	"description": "An ordinary browser on Roam's own machine, beside the conversation, that people and agents use together.",
 	"requires": ["pi.harness", "pi.sessions", "pi.transcript", "pi.files", "pi.environments"]

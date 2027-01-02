@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BrowserEngine } from "../engine.ts";
+import { Pause } from "../pause.ts";
 import type { Command } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
 import { startBrowser } from "./ordinary-browser.ts";
@@ -61,7 +62,12 @@ async function fixture(t: TestContext) {
 		save: () => assert.fail("Nothing is downloaded here"),
 	};
 	const connect = () => connectSharedBrowser(browser.address, downloads.folder);
-	const engine = new BrowserEngine({ connect, downloads, tabsFile: join(root, "tabs.json") });
+	const engine = new BrowserEngine({
+		connect,
+		downloads,
+		tabsFile: join(root, "tabs.json"),
+		pause: new Pause(join(root, "paused")),
+	});
 	let port = 0;
 	const server = createServer((request, response) => {
 		request.resume();

@@ -65,10 +65,13 @@ export function useBrowser(run: Run) {
 					if (closed) return;
 					setConnectionError("");
 					let next = reply.state;
-					if (next?.active && next.active !== previous?.active) video.clear();
+					const switched = !!next?.active && next.active !== previous?.active;
+					if (switched) video.clear();
 					// The picture on screen is the newest one that came: its revision is what the person saw.
 					const pictured = !!next?.frame;
 					if (next?.frame && isVideo(next.frame)) video.push(next.frame);
+					// The server still takes what this tab showed a moment ago to be on screen.
+					if (switched && video.empty) restartVideo.current = true;
 					if (next?.active) {
 						interval = 1000 / 60;
 						if (next.active === previous?.active) {

@@ -30,7 +30,7 @@ The third file makes the folder downloads pass through. It names Roam's account 
 ## How it works
 
 - **The pane:** in a session, **+ → Browser**. It also opens when an agent uses the browser.
-- **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
+- **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**, also through a restart of Roam.
 - **Slow pages:** where a page is slow to take an agent's click, the agent is told that the press was made and that the page may still be loading, so that it doesn't click twice. A click that was never made is an error.
 - **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
 - **Downloads:** a file a page downloads is saved in `downloads` in the folder the conversation works in, on the machine it works on. The pane shows its name, size and how far it is, then where it was saved or why not. Agents see the same with `tabs`, for their own conversation only. The list of those that ended is still there after Roam restarts. Make `downloads` a link to keep the files elsewhere, such as in a folder that isn't backed up.

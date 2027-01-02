@@ -21,6 +21,7 @@ import type { SaveDownload } from "./downloads.ts";
 import { BrowserEngine } from "./engine.ts";
 import { messages } from "./messages.ts";
 import { shoppingVault } from "./pass-vault.ts";
+import { Pause } from "./pause.ts";
 import { browserPlugin } from "./plugin.ts";
 import type { Reply } from "./protocol.ts";
 import { downloadPlace, saveInFolder } from "./session-folder.ts";
@@ -94,7 +95,9 @@ export default defineFacet((host) => {
 		self.open(
 			async () => {
 				const folder = join(runtime.value.dataDir, browserPlugin.name);
+				const pause = new Pause(join(folder, "paused"));
 				const engineFor = (name: string) => ({
+					pause,
 					tabsFile: join(folder, `${name}tabs.json`),
 					downloads: {
 						folder: SHARED_DOWNLOADS_FOLDER,
@@ -133,7 +136,7 @@ export default defineFacet((host) => {
 							? engines.buying
 							: engines.shared;
 					try {
-						return answer(await engine.run(scope, command));
+						return answer(await engine.run(scope, command, ctx.abortSignal));
 					} catch (error) {
 						if (isChordError(error)) throw error;
 						const reason = error instanceof Error ? error.message : "Browser action failed";

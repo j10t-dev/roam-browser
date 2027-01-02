@@ -7,6 +7,7 @@ import { after, before, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Downloads, type DownloadsOptions } from "../downloads.ts";
 import { BrowserEngine } from "../engine.ts";
+import { Pause } from "../pause.ts";
 import type { BrowserState, DownloadRow } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
 import { leftIn, startBrowser } from "./ordinary-browser.ts";
@@ -83,6 +84,7 @@ before(async () => {
 	};
 	downloadsOptions = { folder, save, listFile: join(root, "kept", "downloads.json"), sizeLimit: 4000, stallMs: 1500 };
 	engine = new BrowserEngine({
+		pause: new Pause(join(root, "paused")),
 		connect: () => connectSharedBrowser(browser.address, folder),
 		tabsFile: join(root, "tabs.json"),
 		downloads: downloadsOptions,

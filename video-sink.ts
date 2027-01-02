@@ -67,12 +67,13 @@ export class VideoSink {
 		for (const chunk of parse(bytes)) {
 			if (this.expected === undefined || chunk.seq >= this.expected) this.pending.set(chunk.seq, chunk);
 		}
-		if (this.expected === undefined) {
-			const keys = [...this.pending.values()].filter((chunk) => chunk.key).map((chunk) => chunk.seq);
-			if (!keys.length) return;
-			this.expected = Math.min(...keys);
+		// The newest whole picture needs nothing from before it: what is missing there may never come.
+		const keys = [...this.pending.values()].filter((chunk) => chunk.key).map((chunk) => chunk.seq);
+		if (keys.length) {
+			this.expected = Math.max(...keys);
 			for (const seq of this.pending.keys()) if (seq < this.expected) this.pending.delete(seq);
 		}
+		if (this.expected === undefined) return;
 		for (let chunk = this.pending.get(this.expected); chunk; chunk = this.pending.get(this.expected)) {
 			this.pending.delete(this.expected);
 			this.expected++;
@@ -161,6 +162,11 @@ export class VideoSink {
 		} catch {}
 		this.decoder = undefined;
 		this.restart();
+	}
+
+	/** Whether it needs a whole picture before it can show anything. */
+	get empty(): boolean {
+		return this.expected === undefined;
 	}
 
 	/** Forgets what came: another tab's video starts. */
