@@ -96,6 +96,8 @@ export class Checkout {
 		if (this.buying && action === "evaluate") throw new Error("No scripts run in the browser for buying.");
 		if (this.stage.at === "paying" || this.stage.at === "checking")
 			throw new Error("A person has this page now. End your turn: you get a message when they are done.");
+		if (this.stage.at === "filled" && this.filling)
+			throw new Error("The details are still going in. End your turn: you get a message when they are in.");
 		if (this.stage.at === "filled" && !["read", "choose", "hand_over"].includes(action))
 			throw new Error(
 				"The person's details are in this page. Only read, choose and hand_over work until they're done.",
@@ -152,10 +154,12 @@ export class Checkout {
 		if (new URL(page.url()).origin !== stage.shop)
 			return { result: "The page has left the shop's own address. Hand over to the person." };
 		await this.noteTyped([page]);
+		if (this.cardSeen) throw new Error("There is a card in this page. Hand over to pay: the person goes on alone.");
 		// What the page or Playwright says when this fails may hold the details.
 		const found = await choicesOf(page).catch(() => {
 			throw new Error("The page couldn't be read. Try again, or hand over to the person.");
 		});
+		if (this.stage !== stage) throw new Error("The page changed hands meanwhile. Read it again.");
 		const choices: ElementHandle[] = [];
 		const lines = found.map(({ kind, text, names, handle }) => {
 			const shown = hideDetails(text, [...this.hidden]);
@@ -231,20 +235,22 @@ export class Checkout {
 				const boxes = await findCardBoxes(stage.page, stage.shop, this.buying.cardCompanies);
 				if (boxes?.host !== command.to)
 					throw new Error("The card boxes have changed. Look at the page below again.");
+				if (this.stage !== stage) throw changed;
 				this.cardSeen = true;
 				await typeCard(boxes, command);
 				return {};
 			}
 			case "checked":
 				if (stage.at !== "checking") throw changed;
-				if (await cardIn([stage.page]))
+				if (await cardIn(pages))
 					throw new Error(
 						"There is a card in this page, so it can't go back to Pi. Empty the card box, or press Stop.",
 					);
+				if (this.stage !== stage) throw changed;
 				this.enter(stage.before);
 				return { result: "I've done the shop's check. Read the page again and go on." };
 			case "give_back": {
-				if (stage.at !== "filled" && stage.at !== "paying") throw changed;
+				if ((stage.at !== "filled" && stage.at !== "paying") || this.filling) throw changed;
 				if (!(await this.noteTyped(pages))) throw unanswered();
 				if (this.stage !== stage) throw changed;
 				if (this.cardSeen)
@@ -372,19 +378,13 @@ const cardIn = async (pages: readonly Page[]) => (await Promise.all(pages.map(ho
 
 /** What stands in the page's boxes. A note counts as a whole: its single words would hide half the page. */
 function typedInto(page: Page): Promise<string[]> {
-	return page
-		.locator(
-			"input:is(:not([type]), [type=text], [type=email], [type=tel], [type=password], [type=number]), textarea",
-		)
-		.evaluateAll((boxes) =>
-			boxes
-				.map((box) =>
-					box instanceof HTMLTextAreaElement
-						? box.value.replace(/\s/g, "")
-						: (box as HTMLInputElement).value.trim(),
-				)
-				.filter(Boolean),
-		);
+	return page.locator("input, textarea").evaluateAll((boxes) =>
+		boxes
+			.map((box) => box as HTMLInputElement)
+			.filter(({ type }) => !/^(hidden|submit|button|reset|image|checkbox|radio|range|color|file)$/.test(type))
+			.map(({ type, value }) => (type === "textarea" ? value.replace(/\s/g, "") : value.trim()))
+			.filter(Boolean),
+	);
 }
 
 async function choicesOf(page: Page): Promise<(Omit<Found, "element"> & { handle: ElementHandle | undefined })[]> {

@@ -144,6 +144,7 @@ const CAPTURER = `(() => {
 			value.close();
 		}
 		clearTimeout(capture.still);
+		try { capture.last?.close(); } catch {}
 		// Left to the garbage collector, each pair stays for minutes: over 100 MB for every tab that was shown.
 		for (const old of [encoder, sharp]) try { old?.close(); } catch {}
 		if (!capture.over) send("x");
@@ -179,7 +180,8 @@ export class Capturer {
 	}
 
 	private open(): Promise<CDPSession> {
-		this.opened ??= (async () => {
+		if (this.opened) return this.opened;
+		const opening = (async () => {
 			const page = await this.context.newPage();
 			this.page = page;
 			page.once("crash", () => {
@@ -200,10 +202,11 @@ export class Capturer {
 			await session.send("Runtime.evaluate", { expression: CAPTURER });
 			return session;
 		})();
-		this.opened.catch(() => {
-			this.opened = undefined;
+		this.opened = opening;
+		opening.catch(() => {
+			if (this.opened === opening) this.opened = undefined;
 		});
-		return this.opened;
+		return opening;
 	}
 
 	private starts = Promise.resolve();

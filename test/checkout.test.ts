@@ -215,6 +215,24 @@ describe("a purchase", () => {
 		assert.match(await read(), /With the post/);
 	});
 
+	it("GIVEN the person typed a card once the details were in WHEN the agent reads THEN it can only hand over", async () => {
+		await filledIn();
+		await evaluate("county.value = '4242 4242 4242 4242'");
+		await assert.rejects(read(), /Hand over to pay/);
+		await agent({ action: "hand_over", reason: "pay" });
+	});
+
+	it("GIVEN the details are still going in WHEN the agent reads THEN it waits for the message", async () => {
+		// It waits three seconds for a box that isn't there.
+		await agent({ action: "details", boxes: { fullName: "#name", phone: "#missing" } });
+		const going = press("allow");
+		while ((await stage())?.at !== "filled") await delay(5);
+		await assert.rejects(read(), /still going in/);
+		await assert.rejects(press("give_back"), /changed meanwhile/);
+		await going;
+		assert.match(await read(), /Checkout/);
+	});
+
 	it("GIVEN the shop opened another tab and the person typed there WHEN they give it back THEN the agent doesn't read it there either", async () => {
 		await filledIn();
 		const before = (await human({ action: "state" })).state?.active;

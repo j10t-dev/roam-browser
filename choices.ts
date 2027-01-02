@@ -31,10 +31,12 @@ export function findChoices(names: typeof namesOf): Found[] {
 	const pressed =
 		'button, a[href], input:is([type="submit"], [type="button"], [type="image"], [type="radio"], [type="checkbox"]), [role="button"], [role="radio"], [role="checkbox"]';
 	const told = 'h1, h2, h3, legend, [role="alert"], [aria-invalid="true"]';
-	const box =
-		'input:is(:not([type]), [type="text"], [type="email"], [type="tel"], [type="password"]), textarea, select';
+	// By what they are, as an unknown type is a box for text too.
+	const isBox = ({ type, tagName }: HTMLInputElement) =>
+		/^(TEXTAREA|SELECT)$/.test(tagName) ||
+		(tagName === "INPUT" && !/^(hidden|submit|button|reset|image|checkbox|radio|range|color|file)$/.test(type));
 	const own = (element: HTMLElement) => element as HTMLInputElement;
-	return [...document.querySelectorAll<HTMLElement>(`${pressed}, ${told}, ${box}`)]
+	return [...document.querySelectorAll<HTMLElement>(`${pressed}, ${told}, input, textarea, select`)]
 		.filter((element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: false }))
 		.map((element) => {
 			const { type, checked } = own(element);
@@ -44,7 +46,7 @@ export function findChoices(names: typeof namesOf): Found[] {
 			const all = names(element);
 			if (element.matches('input[aria-invalid="true"]'))
 				return { element, kind, text: `Not accepted: ${element.getAttribute("name") ?? ""}`, names: all };
-			if (element.matches(box)) {
+			if (isBox(own(element))) {
 				// What stands in a box is never told, only that one is empty.
 				const label = own(element).labels?.[0]?.innerText || element.getAttribute("aria-label");
 				const name = label || element.getAttribute("placeholder") || element.getAttribute("name") || "no name";
