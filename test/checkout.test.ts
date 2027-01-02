@@ -51,11 +51,17 @@ describe("a purchase", () => {
 	let cardCompany: string;
 	let conversation = 0;
 	const logins: Login[] = [];
+	/** While set, Proton Pass hasn't answered yet. */
+	let reading: Promise<void> | undefined;
 	const servers: ReturnType<typeof createServer>[] = [];
 	const agent = (command: Command) => engine.run({ conversation: `c${conversation}`, agent: true }, command);
 	const human = (command: Command) => engine.run({ conversation: `c${conversation}`, agent: false }, command);
 	const evaluate = async (script: string) => (await human({ action: "evaluate", script })).result;
 	const read = async () => String((await agent({ action: "read" })).result);
+	/** Presses what the person sees now. */
+	const press = async (action: "allow" | "refuse" | "checked" | "paid" | "stop") =>
+		human({ action, id: (await stage())?.id ?? "" });
+	const sendCard = async (to = new URL(cardCompany).host) => human({ ...card, id: (await stage())?.id ?? "", to });
 	const stage = async () => (await human({ action: "state" })).state?.checkout;
 	const choose = async (name: string) => {
 		const choice = Number(new RegExp(`^(\\d+)\\. ${name}`, "m").exec(await read())?.[1]);
@@ -83,7 +89,10 @@ describe("a purchase", () => {
 				listFile: join(root, "downloads.json"),
 				save: () => assert.fail(),
 			},
-			buysWith: { read: async () => person, keepLogin: async (login) => void logins.push(login) },
+			buysWith: {
+				details: { read: async () => (await reading, person), keepLogin: async (login) => void logins.push(login) },
+				cardCompanies: [new URL(cardCompany).host],
+			},
 		});
 	});
 	after(async () => {
@@ -94,20 +103,21 @@ describe("a purchase", () => {
 	});
 	beforeEach(async () => {
 		// The chat before gives the browser back.
-		if (await stage()) await human({ action: "stop" });
+		if (await stage()) await press("stop");
 		conversation++;
 		await agent({ action: "navigate", url: shop });
 	});
 	const filledIn = async () => {
 		await agent({ action: "details", boxes });
-		return human({ action: "allow" });
+		return press("allow");
 	};
 
 	it("GIVEN an agent asked for details WHEN nobody has answered THEN no box is filled and the pane names the shop and what it asks for", async () => {
 		await agent({ action: "details", boxes });
 		assert.equal(await evaluate("email.value + street.value"), "");
 		const asks = "name, email, street, postcode, a new password";
-		assert.deepEqual(await stage(), { at: "asking", shop: new URL(shop).host, asks });
+		const { id: _, ...shown } = (await stage())!;
+		assert.deepEqual(shown, { at: "asking", shop: new URL(shop).host, asks });
 	});
 
 	it("GIVEN the person allows it WHEN the boxes are filled THEN the agent hears only their names and the new login is kept", async () => {
@@ -124,7 +134,7 @@ describe("a purchase", () => {
 	it("GIVEN the page moved to another address after the agent asked WHEN the person allows it THEN nothing is filled in", async () => {
 		await agent({ action: "details", boxes });
 		await agent({ action: "navigate", url: shop.replace("127.0.0.1", "localhost") });
-		await assert.rejects(human({ action: "allow" }), /moved on/);
+		await assert.rejects(press("allow"), /moved on/);
 		assert.equal(await evaluate("email.value"), "");
 	});
 
@@ -132,7 +142,7 @@ describe("a purchase", () => {
 		await evaluate("next.hidden = false");
 		const email = 'iframe >> internal:control=enter-frame >> input[autocomplete="cc-number"]';
 		await agent({ action: "details", boxes: { fullName: "#name", email } });
-		const { result } = await human({ action: "allow" });
+		const { result } = await press("allow");
 		assert.equal(result, "Use my details here. Filled in: name. Not filled in: email.");
 	});
 
@@ -148,7 +158,6 @@ describe("a purchase", () => {
 
 	for (const command of [
 		{ action: "screenshot" },
-		{ action: "evaluate", script: "street.value" },
 		{ action: "navigate", url: "https://example.com" },
 		{ action: "click", selector: "text=12" },
 		{ action: "diagnostics", panel: "network" },
@@ -169,12 +178,10 @@ describe("a purchase", () => {
 
 	it("GIVEN an agent's look was under way WHEN the person lets the details in THEN its answer never arrives", async () => {
 		await agent({ action: "details", boxes });
-		const look = agent({
-			action: "evaluate",
-			script: "new Promise((done) => setTimeout(() => done(street.value), 1500))",
-		});
+		// It waits for a box that never comes.
+		const look = agent({ action: "click", selector: "#never" });
 		const refused = assert.rejects(look, /became private/);
-		await human({ action: "allow" });
+		await press("allow");
 		await refused;
 	});
 
@@ -182,7 +189,7 @@ describe("a purchase", () => {
 		await filledIn();
 		await choose("Continue");
 		await agent({ action: "hand_over", reason: "pay" });
-		await human(card);
+		await sendCard();
 		// The frame tells it a moment later.
 		await evaluate("new Promise((done) => setTimeout(done, 200))");
 		assert.equal(await evaluate("typed"), "4242424242424242,1230,123");
@@ -194,7 +201,7 @@ describe("a purchase", () => {
 	it("GIVEN no card boxes on the page WHEN the person sends their card THEN they are told to type it in the page", async () => {
 		await filledIn();
 		await agent({ action: "hand_over", reason: "pay" });
-		await assert.rejects(human(card), /card boxes weren't found/);
+		await assert.rejects(sendCard(), /card boxes have changed/);
 	});
 
 	it("GIVEN the details aren't in WHEN the agent hands over to pay THEN it is refused", async () => {
@@ -204,7 +211,7 @@ describe("a purchase", () => {
 	it("GIVEN a robot check WHEN the person has done it THEN the agent goes on where it was", async () => {
 		await agent({ action: "hand_over", reason: "check" });
 		await assert.rejects(read(), /A person has this page/);
-		await human({ action: "checked" });
+		await press("checked");
 		assert.match(await read(), /Checkout/);
 	});
 
@@ -213,7 +220,7 @@ describe("a purchase", () => {
 			await filledIn();
 			await evaluate("localStorage.street = street.value");
 			const before = browser.starts();
-			await human({ action });
+			await press(action);
 			assert.deepEqual([await stage(), (await human({ action: "state" })).state?.tabs], [undefined, []]);
 			await agent({ action: "navigate", url: cardCompany });
 			const cookie = await evaluate("document.cookie");
@@ -246,13 +253,114 @@ describe("a purchase", () => {
 		const { phone } = person;
 		person.phone = "";
 		await agent({ action: "details", boxes: { fullName: "#name", phone: "#email" } });
-		const { result } = await human({ action: "allow" });
+		const { result } = await press("allow");
 		person.phone = phone;
 		assert.equal(result, "Use my details here. Filled in: name. Not filled in: phone.");
 	});
 
+	it("GIVEN the browser for buying WHEN an agent runs a script THEN it is refused, as the script could outlive the handover", async () => {
+		await assert.rejects(agent({ action: "evaluate", script: "1" }), /No scripts run/);
+	});
+
+	it("GIVEN card boxes of somebody else on the page WHEN the person pays THEN the card isn't asked for, nor typed there", async () => {
+		await filledIn();
+		await evaluate(
+			"document.querySelector('iframe').src = `${location.origin.replace('127.0.0.1', 'localhost')}/`; next.hidden = false",
+		);
+		await evaluate("new Promise((done) => setTimeout(done, 300))");
+		await agent({ action: "hand_over", reason: "pay" });
+		await human({ action: "state", viewer: "pane" });
+		const shown = await stage();
+		assert.equal(shown?.at === "paying" && shown.cardTo, undefined);
+		await assert.rejects(sendCard(), /card boxes have changed/);
+	});
+
+	it("GIVEN the card boxes of a known company WHEN the person pays THEN they are told who gets their card", async () => {
+		await filledIn();
+		await choose("Continue");
+		await agent({ action: "hand_over", reason: "pay" });
+		const end = Date.now() + 5000;
+		let to: string | undefined;
+		while (!to && Date.now() < end) {
+			const shown = (await human({ action: "state", viewer: "pane" })).state?.checkout;
+			to = shown?.at === "paying" ? shown.cardTo : undefined;
+		}
+		assert.equal(to, new URL(cardCompany).host);
+	});
+
+	it("GIVEN the details are in WHEN the page sends a file THEN it is neither kept nor listed", async () => {
+		await filledIn();
+		await evaluate(
+			"const a = document.createElement('a'); a.download = 'invoice.txt'; a.href = URL.createObjectURL(new Blob([street.value])); a.click()",
+		);
+		await evaluate("new Promise((done) => setTimeout(done, 500))");
+		assert.deepEqual((await human({ action: "state" })).state?.downloads, []);
+	});
+
+	it("GIVEN the person is asked about a shop WHEN the agent asks for another THEN it is refused", async () => {
+		await agent({ action: "details", boxes });
+		await agent({ action: "navigate", url: shop.replace("127.0.0.1", "localhost") });
+		await assert.rejects(agent({ action: "details", boxes }), /about another shop/);
+	});
+
+	for (const action of ["allow", "refuse", "stop"] as const)
+		it(`GIVEN the details went in meanwhile WHEN an old screen sends ${action} THEN nothing happens`, async () => {
+			await agent({ action: "details", boxes });
+			const id = (await stage())!.id;
+			await human({ action: "allow", id });
+			await assert.rejects(human({ action, id }), /changed meanwhile/);
+			assert.equal((await stage())?.at, "filled");
+		});
+
+	it("GIVEN Proton Pass is still being read WHEN the person says no after all THEN nothing is filled in", async () => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		reading = promise;
+		await agent({ action: "details", boxes });
+		const allowed = assert.rejects(press("allow"), /nothing was filled in/);
+		await press("refuse");
+		resolve();
+		await allowed;
+		reading = undefined;
+		assert.equal(await evaluate("email.value"), "");
+	});
+
+	it("GIVEN something with the details on it covers a button WHEN the agent chooses it THEN the error doesn't say what", async () => {
+		await filledIn();
+		const text = await read();
+		await evaluate(
+			"document.body.insertAdjacentHTML('beforeend', `<div title='${street.value}' style='position:fixed;inset:0;z-index:9'>${street.value}</div>`)",
+		);
+		const choice = Number(/^(\d+)\. Continue/m.exec(text)?.[1]);
+		await assert.rejects(agent({ action: "choose", choice }), {
+			message: "It couldn't be pressed. Read the page again, or hand over to the person.",
+		});
+	});
+
+	it("GIVEN a press that waits for its button WHEN the agent hands over at the same time THEN it is refused", async () => {
+		await filledIn();
+		const text = await read();
+		await evaluate("go.disabled = true");
+		const waits = assert.rejects(agent({ action: "choose", choice: Number(/^(\d+)\. Continue/m.exec(text)?.[1]) }));
+		await assert.rejects(agent({ action: "hand_over", reason: "pay" }), /still being pressed/);
+		await waits;
+	});
+
+	it("GIVEN a card in the page WHEN the person ends a robot check THEN the agent doesn't get the page back", async () => {
+		await evaluate(
+			"next.hidden = false; document.body.insertAdjacentHTML('beforeend', `<input autocomplete='cc-number' value='4242'>`)",
+		);
+		await agent({ action: "hand_over", reason: "check" });
+		await assert.rejects(press("checked"), /There is a card in this page/);
+		await assert.rejects(read(), /A person has this page/);
+	});
+
+	it("GIVEN an empty tab WHEN the agent hands it over THEN it is refused", async () => {
+		await agent({ action: "navigate", url: "about:blank" });
+		await assert.rejects(agent({ action: "hand_over", reason: "check" }), /no shop on this page/);
+	});
+
 	it("GIVEN an agent WHEN it presses for the person THEN it is refused", async () => {
 		await agent({ action: "details", boxes });
-		await assert.rejects(agent({ action: "allow" }), /reserved for people/);
+		await assert.rejects(agent({ action: "allow", id: (await stage())?.id ?? "" }), /reserved for people/);
 	});
 });

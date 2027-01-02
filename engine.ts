@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { keepFromAsking } from "./blocked.ts";
 import { diagnostics, pageAction } from "./browser-page.ts";
-import { Checkout, isAgentsStep, isPersonsStep } from "./checkout.ts";
-import type { DetailsSource } from "./details.ts";
+import { type Buying, Checkout, isAgentsStep, isPersonsStep } from "./checkout.ts";
 import { Downloads, type DownloadsOptions } from "./downloads.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 import { openWindow } from "./shared-browser.ts";
@@ -289,7 +288,7 @@ export type EngineOptions = {
 	 * Makes this the browser for buying: it gets the person's details from here, serves one conversation at a time, keeps
 	 * no addresses, and is let go of after each purchase.
 	 */
-	buysWith?: DetailsSource;
+	buysWith?: Buying;
 };
 
 /**
@@ -308,7 +307,7 @@ export class BrowserEngine {
 	private readonly savedTabs: TabStore;
 	private readonly idleMs: number;
 	private readonly downloads: Downloads;
-	private readonly buysWith: DetailsSource | undefined;
+	private readonly buysWith: Buying | undefined;
 
 	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
 	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads, buysWith }: EngineOptions) {
@@ -361,7 +360,11 @@ export class BrowserEngine {
 		const sized = tab.startSize().catch(() => {});
 		group.tabs.push(tab);
 		group.active = tab;
-		page.on("download", (download) => void this.downloads.take(group.conversation, download));
+		page.on("download", (download) => {
+			// A shop's papers hold the person's details, and its agent works in the folder downloads go to.
+			if (this.buysWith) void download.cancel().catch(() => {});
+			else void this.downloads.take(group.conversation, download);
+		});
 		page.on("popup", (popup) => void this.track(group, popup));
 		page.on("close", () => {
 			tab.stop();
@@ -379,7 +382,7 @@ export class BrowserEngine {
 			const opening: Promise<BrowserContext> = this.connect()
 				.then(async (context) => {
 					await keepFromAsking(context);
-					await this.downloads.follow(context);
+					if (!this.buysWith) await this.downloads.follow(context);
 					context.setDefaultTimeout(10_000);
 					context.setDefaultNavigationTimeout(30_000);
 					this.capturer = new Capturer(context);
@@ -457,6 +460,7 @@ export class BrowserEngine {
 	/** What a pane shows, with the newest frame it has not seen. */
 	private async watch(group: Group, since?: number, viewer?: string): Promise<BrowserState> {
 		const active = group.active;
+		group.checkout.lookForCardBoxes();
 		await active?.watch();
 		for (const tab of group.tabs) tab.refreshTitle();
 		const frame = active && viewer ? await active.next(viewer, since) : undefined;
@@ -480,6 +484,11 @@ export class BrowserEngine {
 			frame,
 			...(active?.video.failed && { error: `The page can't be shown: ${active.video.failed}` }),
 		};
+	}
+
+	/** Whether `conversation` is in the middle of a purchase here. */
+	buysNow(conversation: string): boolean {
+		return this.groups.get(conversation)?.checkout.underway ?? false;
 	}
 
 	async run(scope: Scope, command: Command): Promise<Reply> {
@@ -584,8 +593,7 @@ export class BrowserEngine {
 			this.remember(group, scope.conversation);
 			return { state };
 		}
-		if (isPersonsStep(command))
-			return group.checkout.take(command, group.active?.page, () => this.endPurchase(group));
+		if (isPersonsStep(command)) return group.checkout.take(command, () => this.endPurchase(group));
 		if (command.action === "tabs") return { result: await this.state(group) };
 		if (command.action === "switch" || command.action === "close") {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);
@@ -601,7 +609,7 @@ export class BrowserEngine {
 			throw new Error(named ? "This tab is closed" : "Open a new browser tab first");
 		}
 		if (isAgentsStep(command)) return group.checkout.askOrPress(command, tab.page);
-		if (command.action === "read" && scope.agent && group.checkout.holdsDetails)
+		if (command.action === "read" && scope.agent && group.checkout.isPrivate)
 			return group.checkout.readChoices(tab.page);
 		if (command.action === "diagnostics") return { result: tab.logs.read(command.panel) };
 		if (command.action === "fit") {

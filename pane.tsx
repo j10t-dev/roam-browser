@@ -383,7 +383,7 @@ export function BrowserPane({ run, send, tell }: BrowserProps) {
 				<>
 					{state.checkout && (
 						<CheckoutCard
-							key={state.checkout.at}
+							key={state.checkout.id}
 							checkout={state.checkout}
 							act={act}
 							tell={(text) => tell(text).catch((reason) => setError(String(reason)))}

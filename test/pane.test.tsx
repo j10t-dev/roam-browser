@@ -47,7 +47,7 @@ async function render() {
 		commands.push((!inTab ? command : tab === "1" ? rest : { ...rest, tab }) as Command);
 		switch (command.action) {
 			case "allow":
-				state.checkout = { at: "filled", shop: "shop.example" };
+				state.checkout = { at: "filled", id: "two", shop: "shop.example" };
 				return { result: "Filled in" };
 			case "pause":
 				state.control = "paused";
@@ -663,18 +663,19 @@ it("shows each download: how much has come, where it was saved, or why not; one 
 
 it("GIVEN an agent asks for details WHEN the person lets them in THEN the shop and what it asks for were named, and the agent is told", async () => {
 	const { commands, told, state } = await render();
-	state.checkout = { at: "asking", shop: "shop.example", asks: "name, street" };
+	state.checkout = { at: "asking", id: "one", shop: "shop.example", asks: "name, street" };
 	await page.screen.findByText("Use your details at shop.example?");
 	page.screen.getByText(/name, street/);
 	await click("Use them here");
 	await page.screen.findByText(/Your details are in/);
-	assert.deepEqual([commands, told], [[{ action: "allow" }], ["Filled in"]]);
+	assert.deepEqual([commands, told], [[{ action: "allow", id: "one" }], ["Filled in"]]);
 });
 
 it("GIVEN it is the person's turn to pay WHEN they put in their card THEN a password manager knows the boxes, and the card goes to the page and not to the agent", async () => {
 	const { commands, told, state } = await render();
 	assert.equal(page.screen.getByLabelText("Type into the page").getAttribute("inputmode"), "none");
-	state.checkout = { at: "paying", shop: "shop.example" };
+	state.checkout = { at: "paying", id: "three", shop: "shop.example", cardTo: "js.stripe.com" };
+	await page.screen.findByText(/It goes to js\.stripe\.com/);
 	const number = (await page.screen.findByLabelText("Card number")) as HTMLInputElement;
 	const expiry = page.screen.getByLabelText("Expiry") as HTMLInputElement;
 	const code = page.screen.getByLabelText("Code") as HTMLInputElement;
@@ -690,6 +691,14 @@ it("GIVEN it is the person's turn to pay WHEN they put in their card THEN a pass
 	await page.user.type(code, "123");
 	await click("Put it in");
 	await page.screen.findByText("Now press the shop's own button to buy");
-	const card = { action: "card", number: "4242424242424242", expiry: "12/30", code: "123" };
+	page.screen.getByText(/Look through the order/);
+	const card = {
+		action: "card",
+		id: "three",
+		to: "js.stripe.com",
+		number: "4242424242424242",
+		expiry: "12/30",
+		code: "123",
+	};
 	assert.deepEqual([commands, told], [[card], []]);
 });

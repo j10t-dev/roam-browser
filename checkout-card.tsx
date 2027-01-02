@@ -11,6 +11,7 @@ type CheckoutCardProps = {
 
 /** What a purchase needs from the person now. It stands in Roam's own page, so no shop can read, cover or copy it. */
 export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
+	const { id } = checkout;
 	const [busy, setBusy] = useState(false);
 	const [cardIn, setCardIn] = useState(false);
 	async function press(command: Command) {
@@ -40,8 +41,8 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 					<h2>Use your details at {checkout.shop}?</h2>
 					<p>It fills in: {checkout.asks}. Pi doesn't see them, and buys nothing.</p>
 					<div className={styles.choices}>
-						{button("Use them here", { action: "allow" }, true)}
-						{button("Don't", { action: "refuse" })}
+						{button("Use them here", { action: "allow", id }, true)}
+						{button("Don't", { action: "refuse", id })}
 					</div>
 				</section>
 			);
@@ -50,7 +51,7 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 				<section className={styles.checkout} aria-label="Your details are in">
 					<div className={styles.choices}>
 						<p>Your details are in. Pi sees only this page's choices.</p>
-						{button("Stop", { action: "stop" })}
+						{button("Stop", { action: "stop", id })}
 					</div>
 				</section>
 			);
@@ -58,10 +59,13 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 			return (
 				<section className={styles.checkout} aria-label="Waiting for you">
 					<h2>Waiting for you</h2>
-					<p>{checkout.shop} wants to know that you're a person. Do its check below.</p>
+					<p>
+						{checkout.shop} wants to know that you're a person. Do its check below. Don't put in a card here: Pi
+						gets this page back.
+					</p>
 					<div className={styles.choices}>
-						{button("I've done it", { action: "checked" }, true)}
-						{button("Stop", { action: "stop" })}
+						{button("I've done it", { action: "checked", id }, true)}
+						{button("Stop", { action: "stop", id })}
 					</div>
 				</section>
 			);
@@ -72,9 +76,11 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 					<p>
 						{cardIn
 							? "Look through the order below first. Nothing is bought until you press it."
-							: "Put in your card. Pi can't see it or this page, and nothing is bought yet."}
+							: checkout.cardTo
+								? `Put in your card. It goes to ${checkout.cardTo}, and Pi can't see it or this page. Nothing is bought yet.`
+								: "Pay in the page below. Pi can't see it. Card boxes come up here if Roam knows who takes the card."}
 					</p>
-					{!cardIn && (
+					{!cardIn && checkout.cardTo && (
 						<form
 							className={styles.card}
 							onSubmit={async (event) => {
@@ -84,6 +90,8 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 								const text = (name: string) => String(data.get(name));
 								const done = await press({
 									action: "card",
+									id,
+									to: checkout.cardTo ?? "",
 									number: text("number"),
 									expiry: text("expiry"),
 									code: text("code"),
@@ -118,8 +126,8 @@ export function CheckoutCard({ checkout, act, tell }: CheckoutCardProps) {
 						</form>
 					)}
 					<div className={styles.choices}>
-						{button("I've paid", { action: "paid" }, cardIn)}
-						{button("Stop, don't buy", { action: "stop" })}
+						{button("I've paid", { action: "paid", id }, cardIn)}
+						{button("Stop, don't buy", { action: "stop", id })}
 					</div>
 				</section>
 			);

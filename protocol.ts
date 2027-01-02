@@ -121,9 +121,17 @@ export const Command = union([
 	obj({ action: lit("details"), ...parameters.details }),
 	obj({ action: lit("choose"), ...parameters.choose }),
 	obj({ action: lit("hand_over"), ...parameters.hand_over }),
-	// Only a person's, in a checkout.
-	obj({ action: oneOf("allow", "refuse", "checked", "paid", "stop") }),
-	obj({ action: lit("card"), number: str({ max: 30 }), expiry: str({ max: 10 }), code: str({ max: 6 }) }),
+	// Only a person's, in a checkout. `id` says what was on their screen.
+	obj({ action: oneOf("allow", "refuse", "checked", "paid", "stop"), id: str({ max: 64 }) }),
+	obj({
+		action: lit("card"),
+		id: str({ max: 64 }),
+		/** The host the person was told their card goes to. */
+		to: str({ max: 300 }),
+		number: str({ max: 30 }),
+		expiry: str({ max: 10 }),
+		code: str({ max: 6 }),
+	}),
 ]);
 export type Command = Static<typeof Command>;
 /** A download as the pane and the agent see it. Sizes are in bytes; `size` is missing while a site hasn't told it. */
@@ -135,9 +143,12 @@ export type DownloadRow = { readonly id: string; readonly name: string } & (
 );
 
 /** A purchase as the pane shows it: an agent asks for details, they are in, or the person has the page. */
-export type CheckoutView =
-	| { at: "asking"; shop: string; asks: string }
-	| { at: "filled" | "paying" | "checking"; shop: string };
+export type CheckoutView = { id: string; shop: string } & (
+	| { at: "asking"; asks: string }
+	| { at: "filled" | "checking" }
+	// `cardTo` is who gets the card, where the page has card boxes of somebody who may.
+	| { at: "paying"; cardTo?: string }
+);
 
 export type BrowserState = {
 	scroll?: Point;

@@ -15,6 +15,7 @@ import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-wor
 import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { browserScope, buysHere } from "./access.ts";
+import { CARD_COMPANIES } from "./card-boxes.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind, CHECKOUT_SWITCHES, CheckoutToolsKind } from "./contract.ts";
 import type { SaveDownload } from "./downloads.ts";
 import { BrowserEngine } from "./engine.ts";
@@ -110,7 +111,7 @@ export default defineFacet((host) => {
 					buying: new BrowserEngine({
 						...engineFor("shop-"),
 						connect: () => connectShopBrowser(SHOP_BROWSER_ADDRESS),
-						buysWith: shoppingVault(SHOPPING_KEY),
+						buysWith: { details: shoppingVault(SHOPPING_KEY), cardCompanies: CARD_COMPANIES },
 					}),
 				};
 				return engines;
@@ -127,7 +128,10 @@ export default defineFacet((host) => {
 				run: async ({ conversation, command }, ctx) => {
 					const scope = await browserScope(session, conversation, command.action, ctx);
 					if (!engines) throw invalid("args", "Browser is not ready");
-					const engine = (await engines.buysIn(session)) ? engines.buying : engines.shared;
+					const engine =
+						engines.buying.buysNow(scope.conversation) || (await engines.buysIn(session))
+							? engines.buying
+							: engines.shared;
 					try {
 						return answer(await engine.run(scope, command));
 					} catch (error) {
