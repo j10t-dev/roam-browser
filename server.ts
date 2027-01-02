@@ -56,7 +56,9 @@ export default defineFacet((host) => {
 	serveToolSwitches(host, BrowserToolsKind, BROWSER_SWITCHES, switches);
 	serveToolSwitches(host, CheckoutToolsKind, CHECKOUT_SWITCHES, checkoutSwitches);
 	// The engines belong to this facet, not the page's transient remote hold.
-	let engines: { shared: BrowserEngine; buying: BrowserEngine } | undefined;
+	let engines:
+		| { shared: BrowserEngine; buying: BrowserEngine; buysIn: (session: SessionId) => Promise<boolean> }
+		| undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		const connections = self.registry(MachineConnections);
@@ -76,6 +78,18 @@ export default defineFacet((host) => {
 				{ principal: { kind: "worker", session } },
 			);
 		};
+		// A pane asks many times a second, and the switches hardly ever change.
+		const known = new Map<SessionId, { at: number; buys: Promise<boolean> }>();
+		/** Asked as the chat's own agent: a person's role doesn't say what its agents may use. */
+		const buysIn = (session: SessionId) => {
+			const before = known.get(session);
+			if (before && performance.now() - before.at < 5000) return before.buys;
+			const as = { principal: { kind: "worker", session } } as const;
+			const buys = runtime.value.host.root((ctx) => buysHere(session, ctx), BACKGROUND_CONTEXT, as);
+			known.set(session, { at: performance.now(), buys });
+			buys.catch(() => known.delete(session));
+			return buys;
+		};
 		self.open(
 			async () => {
 				const folder = join(runtime.value.dataDir, browserPlugin.name);
@@ -88,6 +102,7 @@ export default defineFacet((host) => {
 					},
 				});
 				engines = {
+					buysIn,
 					shared: new BrowserEngine({
 						...engineFor(""),
 						connect: () => connectSharedBrowser(SHARED_BROWSER_ADDRESS),
@@ -105,16 +120,6 @@ export default defineFacet((host) => {
 			},
 		);
 	});
-	// A pane asks many times a second, and the switches hardly ever change.
-	const buying = new Map<SessionId, { at: number; here: Promise<boolean> }>();
-	function buysIn(session: SessionId, ask: () => Promise<boolean>): Promise<boolean> {
-		const known = buying.get(session);
-		if (known && performance.now() - known.at < 5000) return known.here;
-		const here = ask();
-		buying.set(session, { at: performance.now(), here });
-		here.catch(() => buying.delete(session));
-		return here;
-	}
 	host.serve(
 		Browser,
 		({ session }) => {
@@ -122,7 +127,7 @@ export default defineFacet((host) => {
 				run: async ({ conversation, command }, ctx) => {
 					const scope = await browserScope(session, conversation, command.action, ctx);
 					if (!engines) throw invalid("args", "Browser is not ready");
-					const engine = (await buysIn(session, () => buysHere(session, ctx))) ? engines.buying : engines.shared;
+					const engine = (await engines.buysIn(session)) ? engines.buying : engines.shared;
 					try {
 						return answer(await engine.run(scope, command));
 					} catch (error) {

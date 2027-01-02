@@ -1,6 +1,7 @@
 [Unit]
 Description=Passes Roam's connection on to the browser for buying
-Requires=roam-shop-chromium.service
+# Ends with the browser, so that the next connection starts both anew.
+BindsTo=roam-shop-chromium.service
 After=roam-shop-chromium.service
 
 [Service]

@@ -24,8 +24,6 @@ ExecStartPost=/bin/sh -c 'for i in $(seq 100); do curl -s -o /dev/null http://12
 # Nothing a page says may end up in the log.
 StandardOutput=null
 StandardError=null
-Restart=always
-RestartSec=1
 MemoryMax=1500M
 MemorySwapMax=0
 OOMPolicy=continue

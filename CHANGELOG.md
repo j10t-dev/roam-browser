@@ -1,3 +1,9 @@
+## [0.3.0]
+
+### Added
+
+- Agents can shop up to the card, in a browser of their own that is thrown away after each purchase. They never see the person's details, which come from Proton Pass, and never buy: the person puts in their card and presses the shop's button. Off everywhere until Checkout tools are switched on.
+
 ## [0.2.0]
 
 ### Added

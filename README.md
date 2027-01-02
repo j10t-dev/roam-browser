@@ -39,10 +39,36 @@ The third file makes the folder downloads pass through. It names Roam's account 
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
 - **Who may use it:** people who may message the session, and its agents where Browser tools are switched on. Neither needs a role on This device, so a place can hide that machine from its agents and still have the browser.
 
+## Buying
+
+Where **Checkout tools** are on, agents can shop up to the card. They are off everywhere at first. A conversation there works in a second browser, which starts empty and is thrown away after each purchase.
+
+1. The agent fills the basket, goes to the checkout and asks for the person's details, naming the boxes.
+2. In the pane the person presses **Use them here**. Code fills in the boxes from Proton Pass. The agent hears only which boxes were filled, and for a new account the login is saved in Proton Pass.
+3. From then on the agent gets a numbered list of the page's buttons and choices in place of the page, without the details. What buys has no number.
+4. At the card page it hands over. The person puts their card into the pane, where their own password manager can fill it in, and it goes into the shop's boxes. Then they press the shop's own button, and **I've paid** or **Stop, don't buy**.
+
+**Set up**, on Roam's own machine:
+
+```sh
+sudo cp deployment/roam-shop-* /etc/systemd/system/
+sudo install -m 644 deployment/roam-browser-policy.json /etc/chromium/policies/managed/roam-browser.json
+sudo systemctl daemon-reload && sudo systemctl enable --now roam-shop-browser.socket
+```
+
+Roam's account needs Proton's `pass-cli` in `~/.local/bin`. Then, on the computer where you are signed in to `pass-cli`, run `deployment/connect-shopping-vault`. It makes a vault called Shopping, asks you to put your address into it, and gives Roam a key that opens this vault only. The key runs for a year. Run it again for a new one.
+
 ## Limits
 
-- **Everyone shares one browser, cookies included.** What is signed in to in one session is signed in for all of them. Sign in to nothing.
-- **Port 9222 has no password.** It listens on that machine only, but any program there can control the browser, an agent's shell included. The switches stop agents' tools, not that.
+- **Give Checkout tools only to a place made for shopping.** A shop's page, a person's address and a way to send things out meet in that browser. Its agents should have no shell, no memory and no other websites.
+- **The details are taken out of what the agent reads by comparing words,** whatever their spacing and capitals. A shop that writes them backwards gets past it.
+- **One purchase at a time.** Another conversation has to wait until the person has paid or stopped.
+- **Some shops forbid agents,** such as eBay, and Amazon has terms for them. Others may ask for a robot check: the agent hands that over too.
+- **Card boxes that ask for month and year apart aren't found.** The person types into the page then.
+- **A login is saved before the account is made.** If the person stops after that, it stays in the vault.
+
+- **Apart from buying, everyone shares one browser, cookies included.** What is signed in to in one session is signed in for all of them. Sign in to nothing.
+- **Ports 9222, 9223 and 9224 have no password.** They listen on that machine only, but any program there can control the browsers, an agent's shell included. The switches stop agents' tools, not that.
 - **It reaches what Roam's machine reaches,** the home network and the web pages of programs on that machine included. So does every agent with Browser tools, also where This device is hidden. So does everyone who may message any session, guests included; they can also pause and resume the agents of every session.
 - **The browser doesn't tell websites that a program drives it,** because it is an ordinary one that was started by hand, so to speak. Sites may still ask for a robot check. A person has to pass it, in the pane.
 - **A download is checked by its name only,** and a zip by the names in it. What is inside a file still comes from a stranger.

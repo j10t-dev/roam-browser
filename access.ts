@@ -39,7 +39,7 @@ async function checkSwitchedOn(
 	if (tool === undefined || disabled === undefined || disabled.some((name) => name === tool)) throw switchedOff();
 }
 
-/** Whether agents may buy in the session: it then works in the browser for buying, and so do the people in it. */
+/** Whether the asking agent may buy in its session: the session then works in the browser for buying, its people too. */
 export async function buysHere(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const disabled = await disabledIn(CheckoutToolsKind, session, ctx);
 	return disabled !== undefined && CHECKOUT_SWITCHES.some((name) => !disabled.includes(name));
