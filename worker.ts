@@ -38,7 +38,7 @@ const descriptions: Record<Tool, string> = {
 	read: "Read the active page's accessibility tree.",
 	screenshot: "Capture the viewport. Pass the result to image() to see the screenshot.",
 	resize: "Fix this tab’s viewport in CSS pixels (500–4096 wide, 100–4096 high) instead of following the pane size.",
-	click: "Click the element matching a Playwright selector.",
+	click: "Click the element matching a Playwright selector. Answers the page's address; on a slow page also that the press was made, and then don't click again.",
 	fill: "Replace a field's value using a Playwright selector. An empty string clears it.",
 	type: "Type text into the focused element.",
 	key: "Press a Playwright key or chord, e.g. Enter or Control+a.",

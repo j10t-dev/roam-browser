@@ -62,7 +62,11 @@ export default defineFacet((host) => {
 				engine = new BrowserEngine({
 					connect: () => connectSharedBrowser(SHARED_BROWSER_ADDRESS),
 					tabsFile: join(runtime.value.dataDir, browserPlugin.name, "tabs.json"),
-					downloads: { folder: SHARED_DOWNLOADS_FOLDER, save },
+					downloads: {
+						folder: SHARED_DOWNLOADS_FOLDER,
+						listFile: join(runtime.value.dataDir, browserPlugin.name, "downloads.json"),
+						save,
+					},
 				});
 				return engine;
 			},

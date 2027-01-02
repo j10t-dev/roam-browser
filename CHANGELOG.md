@@ -1,11 +1,13 @@
-## [Unreleased]
+## [0.2.0]
 
 ### Added
 
-- Downloads: a file a page downloads is saved in the folder the conversation works in. The pane and `tabs` say how far it is, where it was saved, or why not. The browser needs a folder for it: see "Install" in the README.
+- Downloads: a file a page downloads is saved in the folder the conversation works in. The pane and `tabs` say how far it is, where it was saved, or why not, and the ones that ended are still listed after a restart. The browser needs a folder for it: see "Install" in the README.
 
 ### Fixed
 
+- A click on a page that is slow to take it is no longer reported to the agent as failed. The answer says that the press was made and that the page may still be loading.
+- An update no longer keeps the previous version in memory for some seconds.
 - The browser works in sessions where This device is hidden. An agent needs Browser tools switched on at its session, a person permission to message it; neither needs a role on This device any more.
 - The server itself refuses an agent a tool that is switched off. Before, only the agent's side checked.
 

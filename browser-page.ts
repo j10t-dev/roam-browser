@@ -115,6 +115,16 @@ async function deleteToLineStart(page: Page) {
 	}
 }
 
+// A press takes as long as the page takes with it. Playwright gives up on a click after its time, although the press is
+// on its way by then and the page takes it once it can: only its log tells that apart from a click never made.
+function pressedAnyway(error: unknown): true {
+	if (error instanceof Error && error.name === "TimeoutError" && error.message.includes("performing click action"))
+		return true;
+	throw error;
+}
+const slowClick =
+	"The press reached the page, which was slow to take it and may still be loading: don't click again, read the page first.";
+
 // Playwright knows the keys of a US keyboard. It holds a chord's modifiers down before it looks its key up, and leaves
 // them down when it doesn't know it: whatever is typed next would be lost.
 async function pressKey(page: Page, key: string, agent: boolean) {
@@ -191,11 +201,11 @@ export async function pageAction(
 	 * Acts on an element once it is `usable`. It waits for that without touching the page, and outside its turn; then it has
 	 * one try, so that it never acts on what a person has made of the page since.
 	 */
-	async function onElement(
+	async function onElement<T>(
 		selector: string,
 		usable: "isEnabled" | "isEditable",
-		act: (element: Locator, options: { timeout: number; signal?: AbortSignal }) => Promise<void>,
-	) {
+		act: (element: Locator, options: { timeout: number; signal?: AbortSignal }) => Promise<T>,
+	): Promise<T> {
 		const element = page.locator(selector);
 		const end = performance.now() + elementMs;
 		const left = () => ({ timeout: Math.max(1, end - performance.now()), signal });
@@ -205,11 +215,12 @@ export async function pageAction(
 			if (performance.now() >= end) throw new Error(`The element ${selector} stayed disabled or read-only.`);
 			await delay(100, undefined, { signal });
 		}
-		await input(() => act(element, { timeout: inputMs, signal }));
+		return input(() => act(element, { timeout: inputMs, signal }));
 	}
+	/** Clicks the element, and answers whether the page was too slow to say that it has taken the press. */
 	const click = (selector: string) =>
 		onElement(selector, "isEnabled", (element, options) =>
-			arriving(page, () => element.click({ ...options, noWaitAfter: true })),
+			arriving(page, () => element.click({ ...options, noWaitAfter: true }).then(() => false, pressedAnyway)),
 		);
 	const navigation = { waitUntil: "domcontentloaded", signal } as const;
 	switch (command.action) {
@@ -233,14 +244,16 @@ export async function pageAction(
 			if (await isBlocked(page)) await reopen(page, navigation);
 			else await page.reload(navigation);
 			break;
-		case "click":
-			await click(command.selector);
+		case "click": {
+			const slow = await click(command.selector);
 			// Where that leads to another page, its answer comes from there.
 			await within(
 				page.evaluate(() => {}).catch(() => page.evaluate(() => {}).catch(() => {})),
 				elementMs,
 			);
+			if (slow) return { result: `${page.url()}\n${slowClick}` };
 			break;
+		}
 		case "fill":
 			await onElement(command.selector, "isEditable", (element, options) => element.fill(command.text, options));
 			break;

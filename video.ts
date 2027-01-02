@@ -6,6 +6,7 @@
 // key frame.
 
 import type { BrowserContext, CDPSession, Page } from "playwright";
+import { within } from "./turns.ts";
 
 export const ORIGIN = "https://pi-capture.invalid";
 const BINDING = "__piVideo";
@@ -212,10 +213,7 @@ export class Capturer {
 				awaitPromise: true,
 				userGesture: true,
 			});
-			await Promise.race([
-				started,
-				new Promise((_, reject) => setTimeout(() => reject(new Error("the capture did not start")), 8000)),
-			]);
+			if (!(await within(started, 8000))) throw new Error("the capture did not start");
 		} finally {
 			await target.bringToFront().catch(() => {});
 			await target

@@ -1,10 +1,12 @@
 // The downloads of the shared browser. Playwright tells which tab started one and has the browser write it, under a
 // random name, into a folder Roam can read too. From there it is checked, saved where its conversation works, and the
-// browser's copy is removed. The list is kept in memory: after a restart it is empty, and the saved files stay.
+// browser's copy is removed. The downloads that ended are kept in a file, so that the list is still there after a
+// restart; one under way is not.
 
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { access, constants, readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { BrowserContext, Download } from "playwright";
 import { cleanName, isZip, refusedType, refusedZip } from "./download-rules.ts";
 import { type DownloadRow, sizeText } from "./protocol.ts";
@@ -20,6 +22,8 @@ export type DownloadsOptions = {
 	/** The folder the browser writes into, used for nothing else: what is left in it is removed. */
 	readonly folder: string;
 	readonly save: SaveDownload;
+	/** The file that keeps the downloads that ended. */
+	readonly listFile: string;
 	/** The most bytes a file may have. */
 	readonly sizeLimit?: number;
 	/** How long a file may stop coming before it is given up. */
@@ -27,16 +31,21 @@ export type DownloadsOptions = {
 };
 
 type Progress = { guid: string; url: string; name: string; received: number; total: number };
-type Entry = {
-	row: DownloadRow;
-	readonly startedAt: number;
-	readonly download: Download;
+/** What is kept of a download once it ended. */
+type Kept = { row: DownloadRow; readonly startedAt: number };
+/** A download; one kept from before a restart has only what was kept. */
+type Entry = Kept & {
+	readonly download?: Download;
 	progress?: Progress;
 	/** Gives the download up, unless more of it comes first. */
 	stalled?: NodeJS.Timeout;
 	/** The browser's copy, while it is checked and saved. */
 	file?: string;
 };
+
+function ended({ row }: Kept): boolean {
+	return row.state === "saved" || row.state === "failed";
+}
 
 const defaultSizeLimit = 200_000_000;
 const defaultStallMs = 60_000;
@@ -50,14 +59,23 @@ export class Downloads {
 	private readonly underWay = new Map<string, Progress>();
 	private readonly folder: string;
 	private readonly save: SaveDownload;
+	private readonly listFile: string;
+	private closed = false;
 	private readonly sizeLimit: number;
 	private readonly stallMs: number;
 
-	constructor({ folder, save, sizeLimit = defaultSizeLimit, stallMs = defaultStallMs }: DownloadsOptions) {
+	constructor({ folder, save, listFile, sizeLimit = defaultSizeLimit, stallMs = defaultStallMs }: DownloadsOptions) {
 		this.folder = folder;
 		this.save = save;
+		this.listFile = listFile;
 		this.sizeLimit = sizeLimit;
 		this.stallMs = stallMs;
+		this.load();
+	}
+
+	/** Keeps nothing more: what ends because the browser is let go is no download that ended by itself. */
+	close(): void {
+		this.closed = true;
 	}
 
 	/** The downloads of `conversation`, oldest first. */
@@ -119,19 +137,19 @@ export class Downloads {
 			if (refused) throw new Error(refused);
 			this.waitForMore(entry);
 			this.update(entry);
-			await this.finish(conversation, entry);
+			await this.finish(conversation, entry, download);
 		} catch (error) {
 			this.fail(entry, error instanceof Error ? error.message : String(error));
 			await download.cancel().catch(() => {});
 		} finally {
 			clearTimeout(entry.stalled);
 			entry.file = undefined;
+			this.keep();
 			await download.delete().catch(() => {});
 		}
 	}
 
-	private async finish(conversation: string, entry: Entry): Promise<void> {
-		const { download } = entry;
+	private async finish(conversation: string, entry: Entry, download: Download): Promise<void> {
 		const { name } = entry.row;
 		if (await download.failure()) {
 			const usable = await access(this.folder, constants.R_OK | constants.W_OK).then(
@@ -158,8 +176,8 @@ export class Downloads {
 
 	/** Brings a row up to what the browser said last, and stops a file that is too large. */
 	private update(entry: Entry): void {
-		if (entry.row.state !== "getting") return;
 		const { download } = entry;
+		if (!download || entry.row.state !== "getting") return;
 		entry.progress ??= this.unclaimed(download);
 		if (!entry.progress) return;
 		const { received, total } = entry.progress;
@@ -178,7 +196,27 @@ export class Downloads {
 
 	private stop(entry: Entry, why: string): void {
 		this.fail(entry, why);
-		void entry.download.cancel().catch(() => {});
+		void entry.download?.cancel().catch(() => {});
+	}
+
+	private load(): void {
+		try {
+			const kept = JSON.parse(readFileSync(this.listFile, "utf8")) as Record<string, Kept[]>;
+			for (const [conversation, entries] of Object.entries(kept)) this.entries.set(conversation, entries);
+		} catch {} // none kept yet
+	}
+
+	/** Written at once: a few short rows, and Roam may end at any moment. */
+	private keep(): void {
+		if (this.closed) return;
+		const kept = [...this.entries].map(([conversation, entries]) => [
+			conversation,
+			entries.filter(ended).map(({ row, startedAt }) => ({ row, startedAt })),
+		]);
+		try {
+			mkdirSync(dirname(this.listFile), { recursive: true });
+			writeFileSync(this.listFile, JSON.stringify(Object.fromEntries(kept)));
+		} catch {} // the downloads themselves go on without it
 	}
 
 	private all(): Entry[] {

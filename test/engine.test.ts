@@ -19,7 +19,11 @@ async function fixture(t: TestContext, idle?: number) {
 		pages.context = await connectSharedBrowser(browser.address, join(root, "downloads"));
 		return pages.context;
 	};
-	const downloads = { folder: join(root, "downloads"), save: () => assert.fail("Nothing is downloaded here") };
+	const downloads = {
+		folder: join(root, "downloads"),
+		listFile: join(root, "downloads.json"),
+		save: () => assert.fail("Nothing is downloaded here"),
+	};
 	const start = () => new BrowserEngine({ connect, tabsFile: join(root, "tabs.json"), idleMs: idle, downloads });
 	let engine = start();
 	/** The plugin reloads: another engine takes over. */

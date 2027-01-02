@@ -31,8 +31,9 @@ The third file makes the folder downloads pass through. It names Roam's account 
 
 - **The pane:** in a session, **+ → Browser**. It also opens when an agent uses the browser.
 - **Together:** a person and the agents can use a page at the same time. **Pause Pi** stops the agents of every session until someone presses **Resume**.
+- **Slow pages:** where a page is slow to take an agent's click, the agent is told that the press was made and that the page may still be loading, so that it doesn't click twice. A click that was never made is an error.
 - **Tabs:** each conversation has its own. They close once the conversation hasn't used them for 30 minutes, and open again at the next use. They also come back after the browser ended.
-- **Downloads:** a file a page downloads is saved in `downloads` in the folder the conversation works in, on the machine it works on. The pane shows its name, size and how far it is, then where it was saved or why not. Agents see the same with `tabs`, for their own conversation only. Make `downloads` a link to keep the files elsewhere, such as in a folder that isn't backed up.
+- **Downloads:** a file a page downloads is saved in `downloads` in the folder the conversation works in, on the machine it works on. The pane shows its name, size and how far it is, then where it was saved or why not. Agents see the same with `tabs`, for their own conversation only. The list of those that ended is still there after Roam restarts. Make `downloads` a link to keep the files elsewhere, such as in a folder that isn't backed up.
   ![The pane with a saved model and a refused program below the page](images/download-in-pane.png)
 - **What is saved:** models, pictures, PDFs, text files, and zips that hold only those, up to 200 MB each and 30 an hour. Anything that could be a program is refused. Nothing is opened, run or unpacked, a file that is there is never overwritten, and the copy on Roam's machine is removed.
 - **Where it runs:** on Roam's own machine, whichever machine the session works on.
@@ -46,12 +47,13 @@ The third file makes the folder downloads pass through. It names Roam's account 
 - **The browser doesn't tell websites that a program drives it,** because it is an ordinary one that was started by hand, so to speak. Sites may still ask for a robot check. A person has to pass it, in the pane.
 - **A download is checked by its name only,** and a zip by the names in it. What is inside a file still comes from a stranger.
 - **Whoever may message a session can save files into its folder** this way, also without a role on its machine.
-- **The list of downloads is forgotten when Roam restarts.** The saved files stay. A download under way then is lost.
+- **A download under way when Roam restarts is lost.**
+- **Dismissing a download hides it only until the pane is opened again.**
 - **Many sites forbid automated use.** Google Search is one.
 - **A page that takes too much memory ends,** and its tab closes.
 - **Pages are at least 500 pixels wide,** as in any browser window. A narrower pane shows them smaller.
-- **Tab addresses stay in a file** in Roam's data folder, also those of sessions that were archived.
-- **No file uploads or downloads, no printing and no sound.**
+- **Tab addresses and the list of downloads stay in files** in Roam's data folder, also those of sessions that were archived.
+- **No file uploads, no printing and no sound.**
 
 ## Agents' tools
 
@@ -68,9 +70,9 @@ return await browser("read");
 ```sh
 npm install --ignore-scripts
 npx playwright install chromium --no-shell   # for the tests, or name another with CHROMIUM_BIN
-npm run check && npm test && npm run test:page   # one file: add its path to the command in package.json
+npm run check && npm test && npm run test:page   # one file: put its path in place of the pattern in package.json's command
 ```
 
-To take over changes from Mario Zechner's repository: `git fetch upstream && git merge upstream/main`. Our changes are in `shared-browser.ts`, `engine.ts` (one browser instead of one per session), `access.ts` and `server.ts`.
+To take over changes from Mario Zechner's repository: `git fetch upstream && git merge upstream/main`. Our changes are mainly in `shared-browser.ts` and `engine.ts` (one browser instead of one per session), `access.ts`, `server.ts`, and `downloads.ts`, `download-rules.ts` and `session-folder.ts` (downloads).
 
 MIT, see [LICENSE](LICENSE).

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { SaveDownload } from "../downloads.ts";
+import { Downloads, type DownloadsOptions } from "../downloads.ts";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, DownloadRow } from "../protocol.ts";
 import { connectSharedBrowser } from "../shared-browser.ts";
@@ -17,6 +17,7 @@ let root: string;
 let folder: string;
 let url: string;
 let engine: BrowserEngine;
+let downloadsOptions: DownloadsOptions;
 const ends: (() => unknown)[] = [];
 const saved: { conversation: string; name: string; text: string }[] = [];
 /** What saving a file does instead, by the file's name. */
@@ -75,15 +76,16 @@ before(async () => {
 	assert(address && typeof address !== "string");
 	url = `http://127.0.0.1:${address.port}/`;
 	const browser = await startBrowser(join(root, "profile"));
-	const save: SaveDownload = async ({ conversation, name, file }) => {
+	const save: DownloadsOptions["save"] = async ({ conversation, name, file }) => {
 		await savings.get(name)?.();
 		saved.push({ conversation, name, text: await readFile(file, "utf8") });
 		return { path: `/work/downloads/${name}`, machine: "laptop" };
 	};
+	downloadsOptions = { folder, save, listFile: join(root, "kept", "downloads.json"), sizeLimit: 4000, stallMs: 1500 };
 	engine = new BrowserEngine({
 		connect: () => connectSharedBrowser(browser.address, folder),
 		tabsFile: join(root, "tabs.json"),
-		downloads: { folder, save, sizeLimit: 4000, stallMs: 1500 },
+		downloads: downloadsOptions,
 	});
 	ends.push(
 		() => engine.close(),
@@ -201,4 +203,22 @@ it("GIVEN a page that starts one download after another WHEN there were 30 in an
 	assert.match(last.why, /30 downloads in the last hour/);
 	for (let i = 0; i < 40 && (await readdir(folder)).length > 0; i++) await delay(50);
 	assert.deepEqual(await readdir(folder), []);
+});
+
+// Last in the file: it ends the engine.
+it("GIVEN downloads saved, refused and under way WHEN Roam restarts THEN the ones that had ended are still listed", async () => {
+	const { click, downloads, settled } = await conversation("kept");
+	await click("part.stl");
+	await settled();
+	await engine.run({ conversation: "kept", agent: true }, { action: "navigate", url });
+	await click("setup.exe");
+	const ended = await settled(2);
+	await engine.run({ conversation: "kept", agent: true }, { action: "navigate", url });
+	await click("stalled.stl");
+	while ((await downloads()).length < 3) await delay(20);
+	saved.length = 0;
+	await engine.close();
+	// Longer than the stalled file is waited for: what ends because the browser is let go is not kept either.
+	await delay(2000);
+	assert.deepEqual(new Downloads(downloadsOptions).of("kept"), ended);
 });

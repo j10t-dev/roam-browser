@@ -42,12 +42,24 @@ const pages: Record<string, string> = {
 		document.querySelector("#form").addEventListener("submit", () => pending.abort("AbortFromContinueButtonClick"));`,
 	),
 	"/second": page("", said(passkey())),
+	// Busy with a press for longer than a click may take.
+	"/slow": page(
+		"",
+		`const busy = () => { for (const end = Date.now() + 2500; Date.now() < end; ); };
+		for (const name of ["mousedown", "click"])
+			document.querySelector("#button").addEventListener(name, () => location.hash === "#" + name && busy());`,
+	),
+	"/covered": page(`<div style="position:fixed;inset:0"></div>`),
 };
 
 async function fixture(t: TestContext) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
 	const browser = await startBrowser(join(root, "profile"));
-	const downloads = { folder: join(root, "downloads"), save: () => assert.fail("Nothing is downloaded here") };
+	const downloads = {
+		folder: join(root, "downloads"),
+		listFile: join(root, "downloads.json"),
+		save: () => assert.fail("Nothing is downloaded here"),
+	};
 	const connect = () => connectSharedBrowser(browser.address, downloads.folder);
 	const engine = new BrowserEngine({ connect, downloads, tabsFile: join(root, "tabs.json") });
 	let port = 0;
@@ -158,4 +170,25 @@ test("input that arrives is never called lost: in another site's frame, or where
 	for (const agent of [true, false]) await press(agent);
 	await run({ action: "click", selector: "#button" });
 	await run({ action: "type", text: "abc" });
+});
+
+test("a click the page is slow to take is answered as made, and says that the page may still be loading", async (t) => {
+	const { run, evaluate, url } = await fixture(t);
+	// Busy when the button goes down, so the release waits; and busy with what the click does.
+	for (const slowAt of ["mousedown", "click"]) {
+		await run({ action: "navigate", url: `${url}/slow#${slowAt}` });
+		await evaluate("got.length = 0");
+		const { result } = await run({ action: "click", selector: "#button" });
+		assert.match(String(result), /^http\S+\/slow#\w+\nThe press reached the page\b.*don't click again/, slowAt);
+		assert.equal(await evaluate("got.join()"), "pointerdown,click", slowAt);
+	}
+	await run({ action: "navigate", url: `${url}/` });
+	assert.equal((await run({ action: "click", selector: "#button" })).result, `${url}/`);
+});
+
+test("a click whose press was never made fails", async (t) => {
+	const { run, evaluate, url } = await fixture(t);
+	await run({ action: "navigate", url: `${url}/covered` });
+	await assert.rejects(run({ action: "click", selector: "#button" }), /Timeout/);
+	assert.equal(await evaluate("got.join()"), "");
 });

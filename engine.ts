@@ -312,6 +312,7 @@ export class BrowserEngine {
 	/** Ends this engine for good: its tabs close, and the browser stays. */
 	async close() {
 		this.ended = true;
+		this.downloads.close();
 		for (const [conversation, group] of this.groups) this.save(group, conversation);
 		this.savedTabs.flush();
 		const context = this.context;
