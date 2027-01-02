@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { madeUpPerson } from "../details.ts";
 import { Downloads, type DownloadsOptions } from "../downloads.ts";
 import { BrowserEngine } from "../engine.ts";
 import type { BrowserState, DownloadRow } from "../protocol.ts";
@@ -86,6 +87,7 @@ before(async () => {
 		connect: () => connectSharedBrowser(browser.address, folder),
 		tabsFile: join(root, "tabs.json"),
 		downloads: downloadsOptions,
+		details: madeUpPerson(root),
 	});
 	ends.push(
 		() => engine.close(),

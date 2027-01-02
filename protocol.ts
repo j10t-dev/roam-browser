@@ -23,6 +23,34 @@ const selector = str({ min: 1, max: 16384 });
 const panel = oneOf("console", "errors", "network");
 export type Panel = Static<typeof panel>;
 
+/** What a shop may ask of the person, by the box it goes into. */
+export const DETAILS = [
+	"firstName",
+	"lastName",
+	"fullName",
+	"email",
+	"phone",
+	"street",
+	"city",
+	"county",
+	"postcode",
+	"newPassword",
+] as const;
+export type Detail = (typeof DETAILS)[number];
+const box = opt(selector);
+const boxes = obj({
+	firstName: box,
+	lastName: box,
+	fullName: box,
+	email: box,
+	phone: box,
+	street: box,
+	city: box,
+	county: box,
+	postcode: box,
+	newPassword: box,
+});
+
 const url = str({ min: 1, max: 65536 });
 const tab = { tab: str({ min: 1, max: 128 }) };
 const size = int({ min: 100, max: 4096 });
@@ -53,6 +81,9 @@ export const parameters = {
 	evaluate: { script: str({ max: 1_000_000 }) },
 	diagnostics: { panel },
 	inspect: position,
+	details: { boxes },
+	choose: { choice: int({ min: 1 }) },
+	hand_over: { reason: oneOf("pay", "check") },
 } as const;
 
 /** The tab a person sees, which may no longer be the active one once their command arrives. */
@@ -87,6 +118,12 @@ export const Command = union([
 	obj({ action: lit("evaluate"), ...parameters.evaluate }),
 	obj({ action: lit("diagnostics"), ...parameters.diagnostics }),
 	obj({ action: lit("inspect"), ...inTab, ...parameters.inspect }),
+	obj({ action: lit("details"), ...parameters.details }),
+	obj({ action: lit("choose"), ...parameters.choose }),
+	obj({ action: lit("hand_over"), ...parameters.hand_over }),
+	// Only a person's, in a checkout.
+	obj({ action: oneOf("allow", "refuse", "checked", "paid", "stop") }),
+	obj({ action: lit("card"), number: str({ max: 30 }), expiry: str({ max: 10 }), code: str({ max: 6 }) }),
 ]);
 export type Command = Static<typeof Command>;
 /** A download as the pane and the agent see it. Sizes are in bytes; `size` is missing while a site hasn't told it. */
@@ -96,6 +133,11 @@ export type DownloadRow = { readonly id: string; readonly name: string } & (
 	| { readonly state: "saved"; readonly size: number; readonly path: string; readonly machine: string }
 	| { readonly state: "failed"; readonly size?: number; readonly why: string }
 );
+
+/** A purchase as the pane shows it: an agent asks for details, they are in, or the person has the page. */
+export type CheckoutView =
+	| { at: "asking"; shop: string; asks: string }
+	| { at: "filled" | "paying" | "checking"; shop: string };
 
 export type BrowserState = {
 	scroll?: Point;
@@ -108,6 +150,7 @@ export type BrowserState = {
 	revision: number;
 	/** This conversation's downloads, oldest first. */
 	downloads: DownloadRow[];
+	checkout?: CheckoutView;
 	/** The page's video: chunks from a key frame on (`packChunks`). */
 	frame?: Uint8Array<ArrayBuffer>;
 	/** Why the page can't be shown. */

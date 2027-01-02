@@ -14,7 +14,8 @@ import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-wor
 import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { browserScope } from "./access.ts";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
+import { BROWSER_SWITCHES, Browser, BrowserToolsKind, CHECKOUT_SWITCHES, CheckoutToolsKind } from "./contract.ts";
+import { madeUpPerson } from "./details.ts";
 import type { SaveDownload } from "./downloads.ts";
 import { BrowserEngine } from "./engine.ts";
 import { messages } from "./messages.ts";
@@ -24,6 +25,11 @@ import { downloadPlace, saveInFolder } from "./session-folder.ts";
 import { connectSharedBrowser, SHARED_BROWSER_ADDRESS, SHARED_DOWNLOADS_FOLDER } from "./shared-browser.ts";
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
+const checkoutSwitches = browserPlugin.thingValue(
+	CheckoutToolsKind,
+	"checkout-switches",
+	switchesValue(CHECKOUT_SWITCHES),
+);
 const present = allow({});
 const absent = deny("Browser: access denied", messages.message("denied"));
 
@@ -36,6 +42,7 @@ function answer(reply: Reply) {
 
 export default defineFacet((host) => {
 	serveToolSwitches(host, BrowserToolsKind, BROWSER_SWITCHES, switches);
+	serveToolSwitches(host, CheckoutToolsKind, CHECKOUT_SWITCHES, checkoutSwitches);
 	// The engine belongs to this facet, not the page's transient remote hold.
 	let engine: BrowserEngine | undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
@@ -67,6 +74,7 @@ export default defineFacet((host) => {
 						listFile: join(runtime.value.dataDir, browserPlugin.name, "downloads.json"),
 						save,
 					},
+					details: madeUpPerson(join(runtime.value.dataDir, browserPlugin.name)),
 				});
 				return engine;
 			},

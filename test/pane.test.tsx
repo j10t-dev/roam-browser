@@ -30,6 +30,7 @@ const initial: BrowserState = {
 
 async function render() {
 	const commands: Command[] = [];
+	const told: string[] = [];
 	const batches: { notes: Annotation[]; message: string }[] = [];
 	const state = { ...initial };
 	const copied: { text?: string; fails?: boolean; hangs?: boolean } = {};
@@ -45,6 +46,9 @@ async function render() {
 		);
 		commands.push((!inTab ? command : tab === "1" ? rest : { ...rest, tab }) as Command);
 		switch (command.action) {
+			case "allow":
+				state.checkout = { at: "filled", shop: "shop.example" };
+				return { result: "Filled in" };
 			case "pause":
 				state.control = "paused";
 				break;
@@ -79,6 +83,9 @@ async function render() {
 			send={async (notes, message) => {
 				batches.push({ notes, message });
 			}}
+			tell={async (text) => {
+				told.push(text);
+			}}
 		/>,
 	);
 	const surface = await page.screen.findByRole("application");
@@ -87,7 +94,7 @@ async function render() {
 		fireEvent.pointerDown(surface, { clientX: x, clientY: y });
 		fireEvent.pointerUp(surface, { clientX: x2, clientY: y2 });
 	}
-	return { commands, batches, surface, select, state, copied, hanging };
+	return { commands, told, batches, surface, select, state, copied, hanging };
 }
 
 async function click(name: string) {
@@ -652,4 +659,37 @@ it("shows each download: how much has come, where it was saved, or why not; one 
 	assert.equal(page.screen.queryByRole("button", { name: "Dismiss ring.stl" }), null);
 	await click("Dismiss setup.exe");
 	await waitFor(() => assert.equal(rows().length, 4));
+});
+
+it("GIVEN an agent asks for details WHEN the person lets them in THEN the shop and what it asks for were named, and the agent is told", async () => {
+	const { commands, told, state } = await render();
+	state.checkout = { at: "asking", shop: "shop.example", asks: "name, street" };
+	await page.screen.findByText("Use your details at shop.example?");
+	page.screen.getByText(/name, street/);
+	await click("Use them here");
+	await page.screen.findByText(/Your details are in/);
+	assert.deepEqual([commands, told], [[{ action: "allow" }], ["Filled in"]]);
+});
+
+it("GIVEN it is the person's turn to pay WHEN they put in their card THEN a password manager knows the boxes, and the card goes to the page and not to the agent", async () => {
+	const { commands, told, state } = await render();
+	assert.equal(page.screen.getByLabelText("Type into the page").getAttribute("inputmode"), "none");
+	state.checkout = { at: "paying", shop: "shop.example" };
+	const number = (await page.screen.findByLabelText("Card number")) as HTMLInputElement;
+	const expiry = page.screen.getByLabelText("Expiry") as HTMLInputElement;
+	const code = page.screen.getByLabelText("Code") as HTMLInputElement;
+	assert.deepEqual(
+		[number, expiry, code].map((box) => box.autocomplete),
+		["cc-number", "cc-exp", "cc-csc"],
+	);
+	assert.equal(page.screen.getByLabelText("Type into the page").getAttribute("inputmode"), "text");
+	page.screen.getByText("Only you see this page");
+	assert.equal(page.screen.queryByRole("button", { name: "Annotate" }), null);
+	await page.user.type(number, "4242424242424242");
+	await page.user.type(expiry, "12/30");
+	await page.user.type(code, "123");
+	await click("Put it in");
+	await page.screen.findByText("Now press the shop's own button to buy");
+	const card = { action: "card", number: "4242424242424242", expiry: "12/30", code: "123" };
+	assert.deepEqual([commands, told], [[card], []]);
 });

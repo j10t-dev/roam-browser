@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { keepFromAsking } from "./blocked.ts";
 import { diagnostics, pageAction } from "./browser-page.ts";
+import { Checkout, isAgentsStep, isPersonsStep } from "./checkout.ts";
+import type { DetailsSource } from "./details.ts";
 import { Downloads, type DownloadsOptions } from "./downloads.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 import { openWindow } from "./shared-browser.ts";
@@ -269,6 +271,7 @@ type Group = {
 	active?: Tab;
 	opening?: Promise<void>;
 	agents: number;
+	readonly checkout: Checkout;
 	/** Closes the tabs once nobody has used them for a while. */
 	idle?: NodeJS.Timeout;
 	/** Keeps the tabs' addresses a moment after they were last looked at. */
@@ -282,6 +285,7 @@ export type EngineOptions = {
 	/** How long a conversation leaves its tabs unused before they close. */
 	idleMs?: number;
 	downloads: DownloadsOptions;
+	details: DetailsSource;
 };
 
 /**
@@ -300,13 +304,15 @@ export class BrowserEngine {
 	private readonly savedTabs: TabStore;
 	private readonly idleMs: number;
 	private readonly downloads: Downloads;
+	private readonly details: DetailsSource;
 
 	/** `connect` reaches the browser; the addresses of open tabs are kept in the file `tabsFile`. */
-	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads }: EngineOptions) {
+	constructor({ connect, tabsFile, idleMs = idleTimeout, downloads, details }: EngineOptions) {
 		this.connect = connect;
 		this.savedTabs = new TabStore(tabsFile);
 		this.idleMs = idleMs;
 		this.downloads = new Downloads(downloads);
+		this.details = details;
 	}
 
 	/** Ends this engine for good: its tabs close, and the browser stays. */
@@ -333,6 +339,8 @@ export class BrowserEngine {
 	private touch(group: Group, conversation: string) {
 		clearTimeout(group.idle);
 		group.idle = setTimeout(() => {
+			// A person may come back to pay hours later.
+			if (group.checkout.underway) return this.touch(group, conversation);
 			this.save(group, conversation);
 			clearTimeout(group.saving);
 			this.groups.delete(conversation);
@@ -424,11 +432,12 @@ export class BrowserEngine {
 
 	private save(group: Group, conversation: string) {
 		if (!this.context || this.groups.get(conversation) !== group) return;
-		const tabs = group.tabs.map((tab) => ({
+		const kept = group.checkout.holdsDetails ? [] : group.tabs;
+		const tabs = kept.map((tab) => ({
 			url: tab.page.url(),
 			...(tab.scroll && { scroll: tab.scroll }),
 		}));
-		const active = group.active ? group.tabs.indexOf(group.active) : 0;
+		const active = group.active ? kept.indexOf(group.active) : 0;
 		this.savedTabs.set(conversation, { tabs, active: Math.max(0, active) });
 	}
 
@@ -463,6 +472,7 @@ export class BrowserEngine {
 			revision: revision ?? active?.shown ?? 0,
 			scroll: active?.scroll,
 			downloads: this.downloads.of(group.conversation),
+			checkout: group.checkout.view,
 			frame,
 			...(active?.video.failed && { error: `The page can't be shown: ${active.video.failed}` }),
 		};
@@ -471,10 +481,19 @@ export class BrowserEngine {
 	async run(scope: Scope, command: Command): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
-		if (agent && ["state", "pause", "resume", "fit"].includes(action))
+		if (agent && (["state", "pause", "resume", "fit"].includes(action) || isPersonsStep(command)))
 			throw new Error("This action is reserved for people");
-		const signal = agent ? this.access.signal : undefined;
+		const group: Group = this.groups.get(conversation) ?? {
+			conversation,
+			tabs: [],
+			agents: 0,
+			checkout: new Checkout(this.details),
+		};
+		// An agent's own step in a purchase answers also where it makes the page private.
+		const signals = [this.access.signal, ...(isAgentsStep(command) ? [] : [group.checkout.signal])];
+		const signal = agent ? AbortSignal.any(signals) : undefined;
 		signal?.throwIfAborted();
+		if (agent) group.checkout.admit(action);
 		const poll = !agent && (action === "state" || action === "diagnostics");
 		if (action === "resume") {
 			if (this.access.signal.aborted) {
@@ -496,7 +515,6 @@ export class BrowserEngine {
 			this.access.abort(new Error("Pi is paused in this browser. Wait for a person to resume it."));
 			return {};
 		}
-		const group: Group = this.groups.get(conversation) ?? { conversation, tabs: [], agents: 0 };
 		if (poll && this.idled.has(conversation))
 			return command.action === "state" ? { state: await this.state(group) } : { result: [] };
 		this.idled.delete(conversation);
@@ -534,6 +552,19 @@ export class BrowserEngine {
 		}
 	}
 
+	/** Closes the purchase's tabs and signs out of the shop: no page opened later shows the person's details. */
+	private async leaveShop(group: Group, shop: string) {
+		const context = await this.context;
+		const page = group.active?.page;
+		if (!context || !page) return;
+		const session = await context.newCDPSession(page);
+		await session.send("Storage.clearDataForOrigin", { origin: shop, storageTypes: "all" });
+		const domain = new URL(shop).hostname.replace(/^www\./, "");
+		const ofShop = (await context.cookies()).filter((cookie) => `.${cookie.domain}`.endsWith(`.${domain}`));
+		for (const { name, domain, path } of ofShop) await context.clearCookies({ name, domain, path });
+		await Promise.all([...group.tabs].map((tab) => tab.page.close().catch(() => {})));
+	}
+
 	private async act(group: Group, command: Command, scope: Scope, signal?: AbortSignal): Promise<Reply> {
 		if (command.action === "state") {
 			if (group.active?.fitPane && command.pane) await group.active.offer(command.viewer, command.pane);
@@ -541,6 +572,8 @@ export class BrowserEngine {
 			this.remember(group, scope.conversation);
 			return { state };
 		}
+		if (isPersonsStep(command))
+			return group.checkout.take(command, group.active?.page, (shop) => this.leaveShop(group, shop));
 		if (command.action === "tabs") return { result: await this.state(group) };
 		if (command.action === "switch" || command.action === "close") {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);
@@ -555,6 +588,9 @@ export class BrowserEngine {
 			if (command.action === "mouse" && command.event === "up") return {}; // what it was pressed on is gone
 			throw new Error(named ? "This tab is closed" : "Open a new browser tab first");
 		}
+		if (isAgentsStep(command)) return group.checkout.askOrPress(command, tab.page);
+		if (command.action === "read" && scope.agent && group.checkout.holdsDetails)
+			return group.checkout.readChoices(tab.page);
 		if (command.action === "diagnostics") return { result: tab.logs.read(command.panel) };
 		if (command.action === "fit") {
 			tab.fitPane = true;

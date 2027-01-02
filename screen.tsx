@@ -16,6 +16,8 @@ type ScreenProps = {
 	mode: "annotate" | "inspect" | undefined;
 	/** Whether the mouse hovers on the page: not while Pi acts there, whose own hovering it would undo. */
 	hover: boolean;
+	/** Whether a tap may open a phone's keyboard: only where the person was asked to type into the page. */
+	typing: boolean;
 	action: (command: InTab) => void;
 	paste: (text: string, picture?: File) => void;
 	children: ReactNode;
@@ -34,7 +36,7 @@ export function bounds(region: Region, viewport: Viewport) {
 	};
 }
 
-export function Screen({ video, viewport, pendingSize, mode, hover, action, paste, children }: ScreenProps) {
+export function Screen({ video, viewport, pendingSize, mode, hover, typing, action, paste, children }: ScreenProps) {
 	const stage = useRef<HTMLDivElement>(null);
 	const surface = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
@@ -162,7 +164,7 @@ export function Screen({ video, viewport, pendingSize, mode, hover, action, past
 						className={styles.keys}
 						aria-label="Type into the page"
 						// Tapping the page must not open a phone's keyboard: nothing here knows whether a text field was tapped.
-						inputMode="none"
+						inputMode={typing ? "text" : "none"}
 						autoCapitalize="off"
 						autoComplete="off"
 						autoCorrect="off"

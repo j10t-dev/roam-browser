@@ -9,12 +9,14 @@ import {
 	RefreshIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
+import { CheckoutCard } from "./checkout-card.tsx";
 import { readPicture, writeCopied } from "./clipboard.ts";
 import { copies } from "./keys.ts";
 import styles from "./pane.module.css";
 import {
 	type Annotation,
 	type BrowserState,
+	type CheckoutView,
 	type Command,
 	type DownloadRow,
 	type Panel,
@@ -25,7 +27,11 @@ import {
 import { bounds, type InTab, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
+type BrowserProps = {
+	run: Run;
+	send: (annotations: Annotation[], message: string) => Promise<void>;
+	tell: (text: string) => Promise<void>;
+};
 type Note = { id: number; tab: string; annotation: Annotation };
 type Tool = "annotate" | "elements" | Panel;
 type Action = (command: Command) => Promise<Reply | undefined>;
@@ -236,7 +242,14 @@ function DownloadList({ rows }: { rows: readonly DownloadRow[] }) {
 	);
 }
 
-export function BrowserPane({ run, send }: BrowserProps) {
+const whoSees = {
+	asking: "",
+	filled: "Pi sees only this page's choices",
+	paying: "Only you see this page",
+	checking: "Only you see this page",
+} satisfies Record<CheckoutView["at"], string>;
+
+export function BrowserPane({ run, send, tell }: BrowserProps) {
 	const { pane, pendingSize, state, act, cancel, error, setError, connectionError, video, videoProblem } =
 		useBrowser(run);
 	const [tool, setTool] = useState<Tool>();
@@ -249,8 +262,9 @@ export function BrowserPane({ run, send }: BrowserProps) {
 	const [message, setMessage] = useState("");
 	const [sending, setSending] = useState(false);
 	const serial = useRef(0);
-	const dev = tool === "console" || tool === "errors" || tool === "network" || tool === "elements";
-	const showNotes = tool === "annotate";
+	const secret = state?.checkout !== undefined && state.checkout.at !== "asking";
+	const dev = !secret && (tool === "console" || tool === "errors" || tool === "network" || tool === "elements");
+	const showNotes = !secret && tool === "annotate";
 	const paused = state?.control === "paused";
 	const size = state && `${state.viewport.width} × ${state.viewport.height}`;
 	async function open(next?: Tool) {
@@ -367,42 +381,54 @@ export function BrowserPane({ run, send }: BrowserProps) {
 				</div>
 			) : (
 				<>
+					{state.checkout && (
+						<CheckoutCard
+							key={state.checkout.at}
+							checkout={state.checkout}
+							act={act}
+							tell={(text) => tell(text).catch((reason) => setError(String(reason)))}
+						/>
+					)}
 					<Navigation key={`nav-${state.active}`} state={state} act={act} />
-					<div className={styles.row}>
-						<button
-							type="button"
-							title="Responsive mode"
-							aria-label="Responsive mode"
-							aria-pressed={responsive}
-							onClick={() => setResponsive(!responsive)}
-						>
-							<ComputerIcon size={16} />
-							{size}
-						</button>
-						<button
-							type="button"
-							aria-label="Annotate"
-							aria-pressed={showNotes}
-							onClick={() => open(showNotes ? undefined : "annotate")}
-						>
-							<DrawIcon size={16} />
-							Annotate{notes.length > 0 && ` (${notes.length})`}
-						</button>
-						<button
-							type="button"
-							title="Developer tools"
-							aria-label="Developer tools"
-							aria-pressed={dev}
-							onClick={() => open(dev ? undefined : "console")}
-						>
-							<CodeIcon />
-						</button>
-					</div>
+					{/* Annotate would send the agent a picture of a page it may not see. */}
+					{!secret && (
+						<div className={styles.row}>
+							<button
+								type="button"
+								title="Responsive mode"
+								aria-label="Responsive mode"
+								aria-pressed={responsive}
+								onClick={() => setResponsive(!responsive)}
+							>
+								<ComputerIcon size={16} />
+								{size}
+							</button>
+							<button
+								type="button"
+								aria-label="Annotate"
+								aria-pressed={showNotes}
+								onClick={() => open(showNotes ? undefined : "annotate")}
+							>
+								<DrawIcon size={16} />
+								Annotate{notes.length > 0 && ` (${notes.length})`}
+							</button>
+							<button
+								type="button"
+								title="Developer tools"
+								aria-label="Developer tools"
+								aria-pressed={dev}
+								onClick={() => open(dev ? undefined : "console")}
+							>
+								<CodeIcon />
+							</button>
+						</div>
+					)}
 					{responsive && <Responsive key={size} state={state} act={act} />}
 					{state.frame && state.active ? (
 						<Screen
 							key={state.active}
 							hover={state.control !== "agent"}
+							typing={state.checkout?.at === "paying" || state.checkout?.at === "checking"}
 							video={video}
 							viewport={state.viewport}
 							pendingSize={state.fitPane && !showNotes ? pendingSize : undefined}
@@ -526,9 +552,11 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						<span>
 							{paused
 								? "Pi is paused"
-								: state.control === "agent"
-									? "Pi is using this browser"
-									: "You and Pi share this browser"}
+								: state.checkout && secret
+									? whoSees[state.checkout.at]
+									: state.control === "agent"
+										? "Pi is using this browser"
+										: "You and Pi share this browser"}
 						</span>
 						{paused ? (
 							<button type="button" className={styles.primary} onClick={() => act({ action: "resume" })}>

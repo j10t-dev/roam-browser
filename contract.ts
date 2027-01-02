@@ -39,6 +39,15 @@ export const BrowserToolsKind = browserPlugin.thing("tools", {
 	seed: { ...browserTools.seed, input: { disabled: [...BROWSER_SWITCHES] } },
 });
 
+export const CHECKOUT_SWITCHES = ["details", "choose", "hand_over"] as const;
+export type CheckoutTool = (typeof CHECKOUT_SWITCHES)[number];
+const checkoutTools = toolSwitches(CHECKOUT_SWITCHES, "Checkout tools");
+/** The agents' tools for buying, a set of their own: a place may have the browser without them. Off everywhere at first. */
+export const CheckoutToolsKind = browserPlugin.thing("checkout", {
+	...checkoutTools,
+	seed: { ...checkoutTools.seed, input: { disabled: [...CHECKOUT_SWITCHES] } },
+});
+
 export const Browser = browserPlugin.remote("browser", {
 	version: 1,
 	params: { session: SessionId },

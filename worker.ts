@@ -22,7 +22,16 @@ import {
 	switchedTools,
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { actionOf, BROWSER_SWITCHES, Browser, BrowserToolsKind, type Tool } from "./contract.ts";
+import {
+	actionOf,
+	BROWSER_SWITCHES,
+	Browser,
+	BrowserToolsKind,
+	CHECKOUT_SWITCHES,
+	type CheckoutTool,
+	CheckoutToolsKind,
+	type Tool,
+} from "./contract.ts";
 import { browserPlugin } from "./plugin.ts";
 import { type Command, parameters, type Reply } from "./protocol.ts";
 
@@ -50,6 +59,15 @@ const descriptions: Record<Tool, string> = {
 	inspect: "Inspect the element at a viewport point: selector, attributes, bounds and computed styles.",
 };
 
+const checkoutDescriptions: Record<CheckoutTool, string> = {
+	details:
+		"Ask the person to let their details into the shop's boxes on the active page: a Playwright selector for each box that is there. You never see the details. End your turn after it: their answer comes as a message. Then read lists only the page's choices.",
+	choose:
+		"Press a choice by its number from read, once the person's details are in the page. What buys isn't numbered.",
+	hand_over:
+		"Give the page to the person: `pay` at the card page, `check` where a shop wants to know that you aren't a robot. End your turn after it: a message says when they are done.",
+};
+
 const output: Partial<Record<Tool, Schema>> = {
 	read: str(),
 	inspect: str(),
@@ -58,13 +76,19 @@ const output: Partial<Record<Tool, Schema>> = {
 	screenshot: obj({ type: lit("image"), mimeType: lit("image/jpeg"), data: str() }),
 };
 
-function browserTool(session: SessionId, name: Tool): CodeModeTool {
-	const action = actionOf(name);
+type PageTool = {
+	name: string;
+	action: keyof typeof parameters;
+	description: string;
+	output?: Schema;
+};
+
+function pageTool(session: SessionId, { name, action, description, output }: PageTool): CodeModeTool {
 	return defineTool({
-		name: agentTool(BrowserToolsKind.name, name),
-		description: descriptions[name],
+		name,
+		description,
 		parameters: obj(parameters[action]),
-		structuredOutputSchema: output[name] ?? unknown(),
+		structuredOutputSchema: output ?? unknown(),
 		execute: async (args, api, context) => {
 			const conversation = conversationKey(api.conversationId);
 			const command = { ...args, action } as Command;
@@ -92,12 +116,38 @@ export default defineFacet((host, self) => {
 		names: BROWSER_SWITCHES,
 		seed: "Browser tools",
 	});
+	switchesTools(self, CheckoutToolsKind, {
+		description:
+			"Buy something for the person in the shared browser, up to the card: their details go in without you seeing them, and they pay.",
+		instructions:
+			"When you buy something for the person: put it in the basket, go to the checkout as a guest or as a new customer, then details, then the delivery they want, then hand_over to pay. Never fill in personal details yourself. Once they have paid you are signed out of the shop, so don't look for the order there.",
+		names: CHECKOUT_SWITCHES,
+		seed: "Checkout tools",
+	});
 	contribute(host, browserPlugin.id("agent"), (part) => {
 		const { session } = part.registry(WorkerRuntime).value;
 		switchedTools(
 			part,
 			BrowserToolsKind,
-			BROWSER_SWITCHES.map((name) => browserTool(session, name)),
+			BROWSER_SWITCHES.map((tool) =>
+				pageTool(session, {
+					name: agentTool(BrowserToolsKind.name, tool),
+					action: actionOf(tool),
+					description: descriptions[tool],
+					output: output[tool],
+				}),
+			),
+		);
+		switchedTools(
+			part,
+			CheckoutToolsKind,
+			CHECKOUT_SWITCHES.map((tool) =>
+				pageTool(session, {
+					name: agentTool(CheckoutToolsKind.name, tool),
+					action: tool,
+					description: checkoutDescriptions[tool],
+				}),
+			),
 		);
 	});
 });

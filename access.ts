@@ -12,7 +12,7 @@ import {
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, SessionAccess, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { actionOf, BROWSER_SWITCHES, BrowserToolsKind } from "./contract.ts";
+import { actionOf, BROWSER_SWITCHES, BrowserToolsKind, CHECKOUT_SWITCHES, CheckoutToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Command, Scope } from "./protocol.ts";
 
@@ -24,28 +24,39 @@ function switchedOff() {
 	return forbidden("Browser: this tool is switched off here.", { message: messages.message("switchedOff") });
 }
 
-/**
- * Refuses an agent the action unless Browser tools is in effect at its session with that tool on: the nearest not
- * hidden there, held with Use, read as the agent. An agent's side checks the same, but runs where its session works.
- */
+/** Refuses an agent the action unless the tool set it belongs to is in effect at its session, with that tool on. */
 async function checkSwitchedOn(
 	session: SessionId,
 	action: Command["action"],
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	const tool = BROWSER_SWITCHES.find((name) => actionOf(name) === action);
-	if (tool === undefined) throw switchedOff();
-	const things = await ctx.get(ThingsList, { workspace: session, kind: BrowserToolsKind.name, from: "" });
+	const forBuying = CHECKOUT_SWITCHES.find((name) => name === action);
+	const forPages = BROWSER_SWITCHES.find((name) => actionOf(name) === action);
+	const disabled = forBuying
+		? await disabledIn(CheckoutToolsKind, session, ctx)
+		: await disabledIn(BrowserToolsKind, session, ctx);
+	const tool: string | undefined = forBuying ?? forPages;
+	if (tool === undefined || disabled === undefined || disabled.some((name) => name === tool)) throw switchedOff();
+}
+
+/**
+ * The switches off in the tool set nearest to the session and not hidden there, held with Use, read as the agent. An
+ * agent's side checks the same, but runs where its session works.
+ */
+async function disabledIn(
+	kind: typeof BrowserToolsKind | typeof CheckoutToolsKind,
+	session: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<readonly string[] | undefined> {
+	const things = await ctx.get(ThingsList, { workspace: session, kind: kind.name, from: "" });
 	// The list is sent only while followed: one look, then let go.
 	const listed = await things.list.watch(ctx);
 	const nearest = listed.value.rows.findLast((row) => !row.hidden);
 	await listed.stop();
-	const id = nearest && idOf(BrowserToolsKind, nearest);
-	if (id === undefined) throw switchedOff();
-	const switches = withTicks(await ctx.get(BrowserToolsKind.contract, { workspace: session, thing: id }), "use");
-	if (switches === undefined) throw switchedOff();
-	const disabled = await until(switches.disabled, (value) => value !== undefined, ctx);
-	if (disabled.includes(tool)) throw switchedOff();
+	const id = nearest && idOf(kind, nearest);
+	if (id === undefined) return undefined;
+	const switches = withTicks(await ctx.get(kind.contract, { workspace: session, thing: id }), "use");
+	return switches && (await until(switches.disabled, (value) => value !== undefined, ctx));
 }
 
 /**

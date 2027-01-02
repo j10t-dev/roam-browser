@@ -20,7 +20,7 @@ import {
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useMemo, useState } from "react";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
+import { BROWSER_SWITCHES, Browser, BrowserToolsKind, CHECKOUT_SWITCHES, CheckoutToolsKind } from "./contract.ts";
 import { feedback } from "./feedback.ts";
 import { messages } from "./messages.ts";
 import { BrowserPane } from "./pane.tsx";
@@ -31,6 +31,12 @@ const token = plugin(browserPlugin.name).sidePart<ConversationKey | undefined>("
 const labels = Object.fromEntries(
 	BROWSER_SWITCHES.map((name) => [name, { label: messages.message("tool", name[0].toUpperCase() + name.slice(1)) }]),
 ) as Record<(typeof BROWSER_SWITCHES)[number], SwitchLabel>;
+
+const checkoutLabels = {
+	details: { label: messages.message("tool", "Ask to fill in your details") },
+	choose: { label: messages.message("tool", "Press a choice") },
+	hand_over: { label: messages.message("tool", "Hand over to you") },
+} satisfies Record<(typeof CHECKOUT_SWITCHES)[number], SwitchLabel>;
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -60,6 +66,15 @@ export default defineFacet((_host, self) => {
 		title: messages.message("tools"),
 		note: messages.message("note"),
 		hiddenLine: messages.message("hidden"),
+	});
+	switchesPage(self, CheckoutToolsKind, {
+		makeRow: CheckRow,
+		icon: PublicIcon,
+		switches: CHECKOUT_SWITCHES,
+		labels: checkoutLabels,
+		title: messages.message("checkoutTools"),
+		note: messages.message("checkoutNote"),
+		hiddenLine: messages.message("checkoutHidden"),
 	});
 });
 
@@ -120,10 +135,19 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 		if (result.kind !== "done")
 			throw new Error(result.kind === "failed" ? result.error : "Sending feedback is already in progress.");
 	}
+	async function tell(text: string) {
+		const channel = sender?.can.send;
+		if (!channel) throw new Error("You cannot send to this conversation.");
+		const result = await submit.run((ctx) =>
+			channel.submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, ctx),
+		);
+		if (result.kind !== "done")
+			throw new Error(result.kind === "failed" ? result.error : "Sending is already in progress.");
+	}
 	return (
 		<>
 			{Attacher && <Attacher where={where} report={setUpload} />}
-			<BrowserPane run={run} send={send} />
+			<BrowserPane run={run} send={send} tell={tell} />
 		</>
 	);
 }
